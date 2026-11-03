@@ -51,6 +51,10 @@ namespace SiggiChessBoard {
         // one client.
         [Tooltip("Auto: pickups in VR, clicks on desktop and mobile. Pickups or Clicks: that for everyone, for testing.")]
         public int inputStyle = InputAuto;
+        // How near a VR hand must be to a piece to grab it (the pickups' proximity, set on Start for a VR player), so
+        // only the piece under or just below the hand is grabbed, not one across the board.
+        [Tooltip("How near (m) a VR hand must be to a piece to grab it. Desktop players keep the pickups' own reach.")]
+        public float vrReach = 0.05f;
         // Desktop mode's click targets (step 9.3c): each piece's ChessPiece (the same index as pieces), and the
         // ChessSquare of each square (by square, each its own collider, active only while a click on it does something).
         public ChessPiece[] pieceBehaviours = new ChessPiece[PieceCount];
@@ -304,6 +308,12 @@ namespace SiggiChessBoard {
             }
             if (Utilities.IsValid(i18n)) i18n.AddLanguageChangeListener(this);
             SetHoverTexts();
+            VRCPlayerApi local = Networking.LocalPlayer;
+            if (Utilities.IsValid(local) && local.IsUserInVR()) {
+                for (int obj = 0; obj < piecePickups.Length; obj++) {
+                    if (Utilities.IsValid(piecePickups[obj])) piecePickups[obj].proximity = vrReach;
+                }
+            }
             soundsFrom = Time.time + StartupSilence;
             if (!Utilities.IsValid(board)) {
                 Debug.LogError("[ChessBoardView] " + gameObject.name + ": the Board field is empty.");

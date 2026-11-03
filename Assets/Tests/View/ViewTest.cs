@@ -225,6 +225,16 @@ public class ViewTest : ChessTest {
             }
         }
         CheckInt(wired, ChessBoardView.PieceCount, "every piece has its pickup, collider and ChessPiece");
+        // A VR hand grabs only from vrReach; desktop keeps the prefab's reach (more than vrReach).
+        bool reachInVR = local.IsUserInVR();
+        int reachRight = 0;
+        for (int obj = 0; obj < ChessBoardView.PieceCount; obj++) {
+            VRCPickup pickup = view.piecePickups[obj];
+            if (!Utilities.IsValid(pickup)) continue;
+            if (reachInVR ? pickup.proximity == view.vrReach : pickup.proximity > view.vrReach) reachRight++;
+        }
+        CheckInt(reachRight, ChessBoardView.PieceCount, "every piece's reach is vrReach exactly in VR (in VR: "
+            + reachInVR + ")");
 
         board._ClearState();
         view._SetInputStyle(ChessBoardView.InputClicks);
