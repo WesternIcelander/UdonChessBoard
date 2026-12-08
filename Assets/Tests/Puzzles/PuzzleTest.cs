@@ -4,10 +4,11 @@ using UnityEngine;
 using VRC.SDKBase;
 
 // Step 16 test behaviour (PLAN.md section 16): the puzzle data (16.2) and the rating (16.3) with no world objects, and
-// the source (16.4) downloading from the real site through the scene's Chess Puzzles.
+// the source (16.4) downloading from the real site through the scene's Chess Puzzles, and the profile (16.5) in the
+// local player's PlayerData on test keys once it's restored.
 // Logs "[PuzzleTest] PASS: <check>" or "[PuzzleTest] FAIL: <check>: <details>" per check, then a summary line.
-// The real files' conversions are spread across frames in Update, and the source's answers come over several seconds,
-// so the summary line comes after both.
+// The real files' conversions are spread across frames in Update, the source's answers come over several seconds,
+// and the profile waits for OnPlayerRestored, so the summary line comes after all three.
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class PuzzleTest : ChessTest {
     protected override string TestName() {
@@ -553,7 +554,7 @@ public class PuzzleTest : ChessTest {
 
     // Logs the summary once the real files and the source are both done.
     void FinishIfDone() {
-        if (realDone && sourceStep >= SourceDone && !finished) LogSummary();
+        if (realDone && sourceStep >= SourceDone && profileDone && !finished) LogSummary();
     }
 
     void CheckSourceTimeout() {
@@ -705,8 +706,177 @@ public class PuzzleTest : ChessTest {
         realIndex = 0;
     }
 
+    // ---- Profile (16.5) ----
+
+    // The test's own keys, so a player's real puzzle rating is never touched. Each run leaves a known state on them
+    // (KeptState), which the next run (another Play Mode run, or a client rejoining) finds again.
+    const string ProfilePrefix = "chess.test.puzzle.";
+    // Never written, so reading it is reading a player with no puzzle keys.
+    const string UnwrittenPrefix = "chess.test.puzzle.unwritten.";
+    [Tooltip("Seconds after loading the profile checks wait for the local player's PlayerData.")]
+    public float profileTimeout = 120f;
+    bool profileRestored;
+    bool profileDone;
+
+    public override void OnPlayerRestored(VRCPlayerApi player) {
+        if (Utilities.IsValid(player) && player.isLocal) profileRestored = true;
+    }
+
+    void UpdateProfile() {
+        if (profileDone) return;
+        if (profileRestored) {
+            TestProfile();
+        } else if (Time.timeSinceLevelLoad > profileTimeout) {
+            Check(false, "profile: PlayerData restored", "no OnPlayerRestored for the local player after "
+                + profileTimeout + " s");
+        } else {
+            return;
+        }
+        profileDone = true;
+        FinishIfDone();
+    }
+
+    // The state a run leaves on the test keys: 1700 set, then MateInOne won.
+    void KeptState(out float r, out float d, out float s) {
+        ChessGlicko._PuzzleResult(1700f, ChessGlicko.StartDeviation, ChessGlicko.StartVolatility, 1530,
+            Field(MateInOne, 4), true, out r, out d, out s);
+    }
+
+    string ProfileText(VRCPlayerApi me, string prefix) {
+        return ChessPuzzleProfile._Rating(me, prefix).ToString("F4") + " / "
+            + ChessPuzzleProfile._Deviation(me, prefix).ToString("F4") + " / "
+            + ChessPuzzleProfile._Volatility(me, prefix).ToString("F6") + ", set "
+            + ChessPuzzleProfile._IsSet(me, prefix) + ", played " + ChessPuzzleProfile._Played(me, prefix)
+            + ", recent \"" + ChessPuzzleProfile._Recent(me, prefix) + "\", daily \""
+            + ChessPuzzleProfile._LastDaily(me, prefix) + "\", dir " + ChessPuzzleProfile._Direction(me, prefix);
+    }
+
+    bool ProfileIs(VRCPlayerApi me, string prefix, float r, float d, float s, bool set, int played, string recent,
+        string daily, int direction) {
+        return Mathf.Abs(ChessPuzzleProfile._Rating(me, prefix) - r) < 0.001f
+            && Mathf.Abs(ChessPuzzleProfile._Deviation(me, prefix) - d) < 0.001f
+            && Mathf.Abs(ChessPuzzleProfile._Volatility(me, prefix) - s) < 0.0000001f
+            && ChessPuzzleProfile._IsSet(me, prefix) == set && ChessPuzzleProfile._Played(me, prefix) == played
+            && ChessPuzzleProfile._Recent(me, prefix) == recent && ChessPuzzleProfile._LastDaily(me, prefix) == daily
+            && ChessPuzzleProfile._Direction(me, prefix) == direction;
+    }
+
+    void CheckProfile(VRCPlayerApi me, string prefix, float r, float d, float s, bool set, int played, string recent,
+        string daily, int direction, string name) {
+        Check(ProfileIs(me, prefix, r, d, s, set, played, recent, daily, direction), name, "got "
+            + ProfileText(me, prefix));
+    }
+
+    void CheckProfileDefaults(VRCPlayerApi me, string prefix, string name) {
+        CheckProfile(me, prefix, 1500f, 500f, 0.09f, false, 0, "", "", ChessPuzzleProfile.DirectionEarlier, name);
+    }
+
+    void TestProfile() {
+        VRCPlayerApi me = Networking.LocalPlayer;
+        string p = ProfilePrefix;
+        string mateId = Field(MateInOne, 0);
+        string mateThemes = Field(MateInOne, 4);
+        string epId = Field(EnPassant, 0);
+        string epThemes = Field(EnPassant, 4);
+        float kr;
+        float kd;
+        float ks;
+        KeptState(out kr, out kd, out ks);
+
+        // What the previous run left (this Play Mode session, an earlier one, or an earlier visit of this client).
+        if (ChessPuzzleProfile._IsSet(me, p)) {
+            CheckProfile(me, p, kr, kd, ks, true, 1, mateId, "", ChessPuzzleProfile.DirectionEarlier,
+                "profile: the previous run's rating kept (" + kr.ToString("F2") + ")");
+        } else {
+            Debug.Log("[PuzzleTest] profile: no previous run's rating on the test keys: " + ProfileText(me, p));
+        }
+
+        CheckProfileDefaults(me, UnwrittenPrefix, "profile: a first read gives 1500, deviation 500, volatility 0.09, "
+            + "not set, nothing played, no recent ids, no daily date, the calendar going earlier");
+        ChessPuzzleProfile._Reset(p);
+        CheckProfileDefaults(me, p, "profile: Reset gives the first read's values");
+
+        // Before the rating is set, and out-of-range starting ratings.
+        float r;
+        float d;
+        float s;
+        Check(!ChessPuzzleProfile._ApplyResult(p, mateId, 1530, mateThemes, true, out r, out d, out s)
+            && r == 1500f, "profile: a result before the rating is set refused", "applied, " + r);
+        Check(!ChessPuzzleProfile._SetStart(p, 399f) && !ChessPuzzleProfile._SetStart(p, 3001f)
+            && !ChessPuzzleProfile._SetStart(p, float.NaN), "profile: a start rating outside 400..3000 refused",
+            "accepted");
+        CheckProfileDefaults(me, p, "profile: nothing written by the refusals");
+        Check(ChessPuzzleProfile._SetStart(p, 400f) && ChessPuzzleProfile._SetStart(p, 3000f),
+            "profile: 400 and 3000 accepted as start ratings", "refused");
+
+        // Setting 1700, then a win and a loss, as ChessGlicko says.
+        Check(ChessPuzzleProfile._SetStart(p, 1700f), "profile: 1700 set", "refused");
+        CheckProfile(me, p, 1700f, 500f, 0.09f, true, 0, "", "", ChessPuzzleProfile.DirectionEarlier,
+            "profile: 1700 set with deviation 500 and volatility 0.09");
+        float er;
+        float ed;
+        float es;
+        ChessGlicko._PuzzleResult(1700f, 500f, 0.09f, 1530, mateThemes, true, out er, out ed, out es);
+        bool ok = ChessPuzzleProfile._ApplyResult(p, mateId, 1530, mateThemes, true, out r, out d, out s);
+        Check(ok && r == er && d == ed && s == es, "profile: a win's values as ChessGlicko's",
+            "got " + ok + ", " + r + " / " + d + " / " + s + ", expected " + er + " / " + ed + " / " + es);
+        CheckProfile(me, p, er, ed, es, true, 1, mateId, "", ChessPuzzleProfile.DirectionEarlier,
+            "profile: a win stored (" + er.ToString("F2") + "), one played, its id recent");
+        float lr;
+        float ld;
+        float ls;
+        ChessGlicko._PuzzleResult(er, ed, es, 1507, epThemes, false, out lr, out ld, out ls);
+        ok = ChessPuzzleProfile._ApplyResult(p, epId, 1507, epThemes, false, out r, out d, out s);
+        Check(ok && r == lr && d == ld && s == ls && lr < er, "profile: a loss's values as ChessGlicko's, lower",
+            "got " + ok + ", " + r + " / " + d + " / " + s + ", expected " + lr + " / " + ld + " / " + ls);
+        CheckProfile(me, p, lr, ld, ls, true, 2, mateId + " " + epId, "", ChessPuzzleProfile.DirectionEarlier,
+            "profile: a loss stored (" + lr.ToString("F2") + "), two played, both ids recent");
+
+        // The daily date and the calendar's direction.
+        Check(ChessPuzzleProfile._SetLastDaily(p, "2026-12-07"), "profile: a daily date stored", "refused");
+        Check(!ChessPuzzleProfile._SetLastDaily(p, "2026-02-30") && !ChessPuzzleProfile._SetLastDaily(p, "")
+            && !ChessPuzzleProfile._SetLastDaily(p, "07.12.2026"), "profile: a daily text that isn't a date refused",
+            "accepted");
+        CheckString(ChessPuzzleProfile._LastDaily(me, p), "2026-12-07", "profile: the daily date read back");
+        ChessPuzzleProfile._SetDirection(p, ChessPuzzleProfile.DirectionLater);
+        CheckInt(ChessPuzzleProfile._Direction(me, p), ChessPuzzleProfile.DirectionLater,
+            "profile: the calendar going later");
+        ChessPuzzleProfile._SetDirection(p, 5);
+        CheckInt(ChessPuzzleProfile._Direction(me, p), ChessPuzzleProfile.DirectionEarlier,
+            "profile: another direction stored as earlier");
+        ChessPuzzleProfile._SetDirection(p, ChessPuzzleProfile.DirectionLater);
+
+        // The recent ids keep the last 200, oldest dropped, an id given again moved last.
+        CheckString(ChessPuzzleProfile._AddRecent("a b c", "b"), "a c b", "profile: an id given again moved last");
+        CheckString(ChessPuzzleProfile._AddRecent("a b", ""), "a b", "profile: an empty id not added");
+        CheckString(ChessPuzzleProfile._AddRecent("a b", "c d"), "a b", "profile: an id with a space not added");
+        CheckString(ChessPuzzleProfile._AddRecent("", "a"), "a", "profile: the first id");
+        for (int i = 0; i < 205; i++) ChessPuzzleProfile._Remember(p, "t" + i);
+        string[] recent = ChessPuzzleData._Words(ChessPuzzleProfile._Recent(me, p));
+        Check(recent.Length == ChessPuzzleProfile.RecentLimit && recent[0] == "t5" && recent[199] == "t204",
+            "profile: the recent ids keep the last 200", "got " + recent.Length + ", first "
+            + (recent.Length > 0 ? recent[0] : "none") + ", last " + (recent.Length > 0 ? recent[recent.Length - 1]
+            : "none"));
+        ChessPuzzleProfile._Remember(p, "t100");
+        recent = ChessPuzzleData._Words(ChessPuzzleProfile._Recent(me, p));
+        Check(recent.Length == 200 && recent[0] == "t5" && recent[199] == "t100" && recent[95] == "t101",
+            "profile: an id remembered again moved last, none dropped", "got " + recent.Length);
+        CheckInt(ChessPuzzleProfile._Played(me, p), 2, "profile: remembering doesn't count as playing");
+
+        // Reset clears every key.
+        ChessPuzzleProfile._Reset(p);
+        CheckProfileDefaults(me, p, "profile: Reset clears every key");
+
+        // The state left for the next run.
+        ChessPuzzleProfile._SetStart(p, 1700f);
+        ChessPuzzleProfile._ApplyResult(p, mateId, 1530, mateThemes, true, out r, out d, out s);
+        CheckProfile(me, p, kr, kd, ks, true, 1, mateId, "", ChessPuzzleProfile.DirectionEarlier,
+            "profile: the state for the next run left");
+    }
+
     void Update() {
         CheckSourceTimeout();
+        UpdateProfile();
         if (realPhase >= 2) return;
         frameWatch.Reset();
         frameWatch.Start();
