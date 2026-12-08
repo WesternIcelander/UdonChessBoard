@@ -37,14 +37,14 @@ Each puzzle goes through these states (`puzzleState`, synced):
 | `PuzzleOpponent` | the opponent's first move is about to be played (shown for `PuzzleOpponentDelay`, 0.5 s, then played and animated) |
 | `PuzzlePlaying` | the player's turn |
 | `PuzzleSolved` | the last move of the solution was played |
-| `PuzzleFailed` (flag) | a wrong move was made, or the solution was shown: the result is a loss, but the player can still finish the puzzle |
+| `PuzzleFailed` (flag) | a wrong move was made: the player can still finish the puzzle |
 
 - **A correct move** (the solution's next move, or **any move that checkmates** when the solution's move would, as Lichess accepts) is played, and the opponent's reply follows after `PuzzleReplyDelay` (0.5 s), played by the board on the player's client.
 - **A wrong move** is put back (the piece snaps back to its square, as a rejected drop does today), the puzzle is marked failed (once), and the player keeps trying from the same position, as on Lichess.
 - **Promotion** works as in a game (the ghost pieces), and only the solution's piece counts as correct.
-- **Hint:** highlights the piece to move with the capture diamond (the legal-target mark at full size in `captureMaterial`) on its square. It makes the puzzle **unrated** (no rating change, whatever the result), as on Lichess.
-- **Show Next Move:** draws a line (a check line's bar in the last-move colour) from the piece to move to its target square, and the player then makes the move. Pressing it again before moving plays the move for them. It counts as **viewing the solution: a loss** (Lichess's "View the solution"), unless the puzzle was already failed or solved.
-- **The result counts once**, at the first of: a wrong move or Show Next Move (loss), or the puzzle solved (win, unrated after a hint). Skipping a puzzle that's under way and has no result yet counts as a loss in rated mode, so skipping isn't a way to avoid hard puzzles (Lichess has no skip, and leaving a puzzle there just doesn't count; here leaving and skipping are the same button). Daily puzzles are always unrated.
+- **Hint:** highlights the piece to move with the capture diamond (the legal-target mark at full size in `captureMaterial`) on its square. From then on the puzzle is **unrated**: no rating change, whatever happens next, as on Lichess. A result already recorded (a wrong move before the hint) stays.
+- **Show Next Move:** draws a line (a check line's bar in the last-move colour) from the piece to move to its target square, and the player then makes the move. Pressing it again before moving plays the move for them. Like Hint, it makes the puzzle **unrated** from then on (not a loss, as Lichess's "View the solution" would be: the user's choice, 2026-12-08).
+- **The result counts once**, at the first of: a wrong move (a loss) or the puzzle solved (a win), and only while the puzzle is still rated (no Hint or Show Next Move pressed before it). **Only a wrong move loses rating.** Skipping a puzzle changes nothing. Daily puzzles are always unrated.
 - **Next:** the Puzzle Controls' Next button says **Start** before the first puzzle, **Skip Puzzle** while one is under way, and **Next Puzzle** once it's solved. In daily mode it moves to the next day with a puzzle in the calendar's direction, and is greyed out at the end of the calendar in that direction.
 
 ### Hints and the shown move on the board
