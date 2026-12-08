@@ -1,0 +1,119 @@
+# Puzzles
+
+Puzzle mode (PLAN.md section 16): one player at a table solves chess puzzles from the [Lichess puzzle database](https://database.lichess.org/#puzzles), either **rated** (puzzles picked around the player's own puzzle rating, which changes as they solve) or **daily** (Lichess's puzzle of the day, any day they pick from a calendar). Everyone else at the table watches.
+
+## Where the puzzles come from
+
+The puzzles are static text files published with GitHub Pages at `https://westernicelander.github.io/ChessPuzzles/` (the `ChessPuzzles` repository, kept up to date by the `LichessPuzzlePuller` tool, which runs on GitHub Actions: monthly from the Lichess database, daily for the puzzle of the day). Both repositories are checked out under `Puzzles/` in this project (ignored by git, through `.git/info/exclude`) as references, and are never changed from here: only `git pull`. The format is the repository's `README.md`; in short:
+
+- **`m.txt`**, the manifest: `#m1`, then `key args…` lines. `built yyyy-mm-dd`; `source …`; `rating lo hi slots a b [c d …]` (puzzles rated `lo..hi`, inclusive, are in the data files of the inclusive slot ranges listed); `daily first last` (the years of daily files that exist). Unknown keys are ignored.
+- **`d/NNNNN.txt`**, data slot `NNNNN` (five digits, `00000` to `39999`: the puller's `slotLimit`, 40,000, which must match the prefab): `#v1`, then one puzzle per line, `id;fen;moves;rating;themes`, about 200 lines (about 26 KB) each. `fen` is the position *before* the opponent's move; `moves` are UCI, space-separated, starting with that move, and the player solves from the second move on. `themes` are Lichess theme names, space-separated. Slots the manifest doesn't list don't exist. Files are rewritten in place monthly (lines can move or vanish).
+- **`daily/YYYY.txt`**, the daily puzzles of UTC year `YYYY`: `#d1`, then `YYYY-MM-DD;id;fen;moves;rating;themes`, sorted by day. A day can have no line, or several (the last one is the day's puzzle). About 300 lines (about 50 KB) a year.
+
+**Credit:** the puzzles are CC0, from Lichess. The Puzzle Controls show "Puzzles provided by lichess.org", and a puzzle's id opens at `https://lichess.org/training/<id>`.
+
+### Downloading in VRChat
+
+- **`VRCStringDownloader.LoadUrl(url, receiver)`** downloads a text file. Its `VRCUrl` can't be built at run time: every URL must exist when the world is built. So the **Chess Puzzles** prefab (below) holds them all: the manifest's, one per data slot (40,000) and one per daily year (2020 to 2099), filled in by an editor button from a base URL. Step 16.1 checks first that 40,000 serialized `VRCUrl`s are acceptable (build size, load time, the editor).
+- **Trusted URLs:** `*.github.io` is on VRChat's list of trusted string-loading domains, so players don't need "Allow Untrusted URLs". A world that points the prefab at another host must check this itself.
+- **Rate limit:** VRChat allows one string download every 5 seconds per world, queueing the rest, so a download is a wait of up to several seconds. The source therefore keeps what it downloads: the manifest (once per session), the last few data slots and the daily years it has fetched, and picks several puzzles from one slot.
+- **Only the player's client downloads.** The board syncs the puzzle itself (below), so watchers never fetch anything.
+
+## The mode
+
+- **Choosing it:** in the lobby the mode button opens a popup list (Standard, Chess960, Puzzle) instead of cycling; choosing closes it, as does pressing the mode button again (step 16.9). **Puzzle is greyed out while both seats are taken**, and in Puzzle mode the other seat can't be joined: a puzzle table holds one player. Puzzle mode can't be forced by an organizer (the forced mode stays Standard or Chess960), and while the mode is forced the popup doesn't open.
+- **Which seat:** the player joins either seat. Their seat is their end of the table: their Puzzle Controls, status bar and calendar are the ones at that end. The colour they play is the puzzle's (the side to move after the opponent's first move), whichever seat they took.
+- **Orientation:** the board turns so that the colour the player plays has its home ranks at the player's end ([Orientation](#orientation)).
+- **Lifecycle:** choosing Puzzle in the lobby and pressing **Start** (the Puzzle Controls' Next button) starts a puzzle session: the board enters `LifecycleInGame` with `mode` `ModePuzzle` and loads the first puzzle. A session runs until the board is reset (Reset, the inactivity timers, an organizer) or the player leaves the instance. Puzzles aren't games: nothing is logged to the archives, and there are no clocks, draws, resignations, takebacks or replay. The game ID stays empty.
+- **Panels:** in a puzzle session the In Game UI, Replay Controls and the status display's players and clocks are hidden at both ends; the **Puzzle Controls** and the **No Controls Status Bar** at the player's end take their place (step 16.10). Before Start, in the lobby with Puzzle chosen, the Pre Game UI's Start button is hidden and the Puzzle Controls' Next button says **Start**.
+
+## Solving
+
+Each puzzle goes through these states (`puzzleState`, synced):
+
+| State | Meaning |
+|---|---|
+| `PuzzleLoading` | waiting for the download; the board shows the previous position (or the starting position) |
+| `PuzzleOpponent` | the opponent's first move is about to be played (shown for `PuzzleOpponentDelay`, 0.5 s, then played and animated) |
+| `PuzzlePlaying` | the player's turn |
+| `PuzzleSolved` | the last move of the solution was played |
+| `PuzzleFailed` (flag) | a wrong move was made, or the solution was shown: the result is a loss, but the player can still finish the puzzle |
+
+- **A correct move** (the solution's next move, or **any move that checkmates** when the solution's move would, as Lichess accepts) is played, and the opponent's reply follows after `PuzzleReplyDelay` (0.5 s), played by the board on the player's client.
+- **A wrong move** is put back (the piece snaps back to its square, as a rejected drop does today), the puzzle is marked failed (once), and the player keeps trying from the same position, as on Lichess.
+- **Promotion** works as in a game (the ghost pieces), and only the solution's piece counts as correct.
+- **Hint:** highlights the piece to move with the capture diamond (the legal-target mark at full size in `captureMaterial`) on its square. It makes the puzzle **unrated** (no rating change, whatever the result), as on Lichess.
+- **Show Next Move:** draws a line (a check line's bar in the last-move colour) from the piece to move to its target square, and the player then makes the move. Pressing it again before moving plays the move for them. It counts as **viewing the solution: a loss** (Lichess's "View the solution"), unless the puzzle was already failed or solved.
+- **The result counts once**, at the first of: a wrong move or Show Next Move (loss), or the puzzle solved (win, unrated after a hint). Skipping a puzzle that's under way and has no result yet counts as a loss in rated mode, so skipping isn't a way to avoid hard puzzles (Lichess has no skip, and leaving a puzzle there just doesn't count; here leaving and skipping are the same button). Daily puzzles are always unrated.
+- **Next:** the Puzzle Controls' Next button says **Start** before the first puzzle, **Skip Puzzle** while one is under way, and **Next Puzzle** once it's solved. In daily mode it moves to the next day with a puzzle in the calendar's direction, and is greyed out at the end of the calendar in that direction.
+
+### Hints and the shown move on the board
+
+The hint, the shown move and the puzzle's state are synced with the board, so every client draws them; only the player's client presses the buttons. The view reads them from the board (`PuzzleHintSquare()`, `PuzzleShownMove()`), as it reads the last move.
+
+## Rating
+
+Each player's puzzle rating is theirs across worlds and visits, kept in their VRChat PlayerData (like the [personal archive](archive.md#personal-archive-step-1310)) under keys starting `chess.puzzle.`:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `chess.puzzle.rating` | float | Glicko-2 rating |
+| `chess.puzzle.rd` | float | rating deviation |
+| `chess.puzzle.vol` | float | volatility |
+| `chess.puzzle.set` | bool | whether the rating has been set (Start pressed once since the last reset) |
+| `chess.puzzle.played` | int | rated puzzles played |
+| `chess.puzzle.recent` | string | the ids of the last 200 rated puzzles, space-separated, not given again |
+| `chess.puzzle.daily` | string | the last daily date played, `yyyy-mm-dd`, where the calendar opens |
+| `chess.puzzle.dir` | int | the calendar's Next direction (−1 earlier, +1 later) |
+
+- **Before the rating is set** (a first-time player, or after Reset), the Puzzle Controls show **1500** (Lichess's starting rating) with **−100, −10, +10, +100** buttons to choose a starting rating (400 to 3000), and no Reset. **Start** sets it: rating as chosen, deviation 500, volatility 0.09 (Lichess's defaults for a new player), and the ± buttons hide and Reset shows.
+- **Reset** (once the rating is set) asks **Sure?** (pressed again within `ConfirmSeconds`, as the board's Reset does) and then clears every `chess.puzzle.` key.
+- **Updating, as Lichess does** (its `PuzzleFinisher` and the Glicko-2 calculator in `scalachess`): the result is one Glicko-2 game (τ 0.75, one rating period per puzzle, so the deviation grows by one period's volatility each time; no growth with days away) against the puzzle as opponent with its rating and a deviation of `PuzzleDeviation` (80: the data has no deviation, and the puller only publishes puzzles whose deviation is at most 100 to 120). The new rating is then blended with the old one by a weight from the puzzle's themes: `old + w × (new − old)` for the rating (and the same for deviation and volatility), where `w` is 0.1 on a win and 0.4 on a loss for an obvious puzzle (themes `enPassant`, `attackingF2F7`, `doubleCheck`, `mateIn1`, `castling`, any `mate…`), 0.2 / 0.7 for a puzzle with another hinting theme, 0.7 / 0.8 for one with only non-hinting themes (`opening`, `middlegame`, `endgame`, `master…`, length themes), never below 0.1. The deviation stays within 45 to 500 and the rating within 400 to 4000.
+- **Picking puzzles** (rated mode): from the manifest's band holding the player's rating (rounded), a random slot of that band, and from its lines a random puzzle not in `recent`. The slot's lines are kept, so the next puzzle is drawn from the same file while the rating stays in its band.
+- **Watchers see the rating:** the board syncs the player's displayed rating (`puzzlePlayerRating`), so the Puzzle Controls at the player's end show it to everyone.
+
+## Daily puzzles and the calendar
+
+- **Daily mode** (the Puzzle Controls' Mode button switches Rated / Daily): the puzzle is the chosen day's, from `daily/YYYY.txt`. The day starts as the last daily played (`chess.puzzle.daily`), or the newest day with a puzzle.
+- **The calendar** (`ChessPuzzleCalendar`, its own behaviour, step 16.11) opens from the Calendar button (greyed out in rated mode), only for the player: watchers never see it. It shows one month: weeks start on **Sunday**, six rows of seven day buttons, the buttons of days outside the month hidden, the days without a puzzle greyed out (a year not yet downloaded shows its days greyed until its file arrives). Month and year buttons step through the months that have daily files (`daily first last` of the manifest). **Next Direction** (`<` or `>`) is the direction Next Puzzle moves in. **OK** plays the selected day's puzzle and closes the calendar.
+- **It turns to face its player** as the reset warning does (White's end as placed, turned half round about the UI's origin for Black's), and **hides while the reset warning shows**, coming back when it goes.
+
+## Orientation
+
+- In puzzle mode the view turns the board half round when the colour played isn't the colour of the player's seat (a player in White's seat solving as Black sees Black's home ranks at their end). Outside puzzle mode, and while nobody is seated, it isn't turned.
+- **What turns:** the pieces' places (each square drawn at its point reflection through the board's centre, and each piece turned half round about its vertical axis, so knights still face the opponent), the square targets, the highlights, the last-move and check lines, the promotion ghosts and the captured-piece places (the places turned about the board's centre), and the objects a world lists in the view's **`turnWithBoard`** (`Transform[]`, empty in the prefab): each is turned half round about the view's vertical axis through its origin, for a board model with file letters and rank numbers. The package's own board model has no markings, so it needs none.
+- **The board decides, the view draws:** `ChessBoard.ViewTurned()` says whether the board is turned (puzzle mode, a seat taken, and the colour played differing from that seat's colour); the view and the 2D view read it. The UI's panels don't turn: they stay at their ends.
+
+## Who sees what
+
+- **The player** (the seated one, on their client): the Puzzle Controls at their end with their buttons, the status bar at their end, and the calendar.
+- **Everyone else:** the same Puzzle Controls at the player's end (so nobody stands in them) with no buttons (the rating, title and credit only), the same status bar, the board with its hints and shown move, and no calendar. The other end shows nothing.
+- **The status bar** says which colour to find the move for ("Find the best move for White"), then the puzzle's id, and in daily mode its date; after the puzzle, whether it was solved or failed and the rating change; while loading, that it's loading; and why, if a download failed.
+
+## Synced state (per board)
+
+Added to [the board's synced fields](networking.md#synced-fields-per-board), in the same packed arrays:
+
+| Field | Type | Notes |
+|---|---|---|
+| puzzle id | `string` | Lichess id, `""` for none |
+| puzzle date | `string` | `yyyy-mm-dd` in daily mode, `""` in rated |
+| puzzle rating, themes | `int`, `string` | the puzzle's own |
+| puzzle solution | `int[]` | the solution as packed moves (the opponent's first move first) |
+| puzzle progress | `int` | how many of the solution's moves have been played |
+| puzzle state, failed, hinted, shown | `int`, `bool` ×3 | see [Solving](#solving) |
+| puzzle player rating, change | `int` ×2 | for display |
+| puzzle daily mode | `bool` | rated or daily |
+
+The position itself is the board's ordinary position and move history (the puzzle's FEN as the starting position, the moves played as the history), so the view, the 2D view and the move list need nothing new to show it.
+
+## Implementation
+
+- **`ChessPuzzleData`** (static, `Rules/`): parsing the manifest, a data file and a daily file into arrays; converting a puzzle's UCI moves into packed moves by replaying them from its FEN (`ChessFen`, `ChessMoves`), rejecting any illegal one; picking a band and a puzzle; the calendar's date arithmetic (days in a month, the weekday of the 1st, stepping days).
+- **`ChessGlicko`** (static, `Rules/`): Glicko-2 as above, and the Lichess weights from a puzzle's themes.
+- **`ChessPuzzleSource`** (instance-wide, the **Chess Puzzles** prefab, one per world): the URLs, the downloads and their queue, the caches. A requester asks for a rated puzzle near a rating or for a day's daily puzzle, and is told through `SendCustomEvent` when its answer is ready (`_OnPuzzleReady`), or failed. The arbiter references it (`puzzleSource`), and the wiring fills it in (14.11).
+- **`ChessPuzzleProfile`** (static helpers over PlayerData): the keys above for the local player.
+- **`ChessBoard`**: `ModePuzzle`, the synced fields above, `LoadPuzzle…`, the checking in `PieceDropped` and `PromotionChosen`, `PuzzleHint()`, `PuzzleShowMove()`, `PuzzleSkip()`, `ViewTurned()`, the new changes (`ChangePuzzle`, `ChangePuzzleMove`, `ChangePuzzleResult`), all with `Can…` checks and `…As` forms as the board's other inputs.
+- **`ChessBoardUI`**: the mode popup, the Puzzle Controls and the status bar, the flow (asking the source, rating updates on the player's client).
+- **`ChessPuzzleCalendar`**: the calendar.
+- **`ChessBoardView`**: orientation, the hint diamond and the shown-move line.

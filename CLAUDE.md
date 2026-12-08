@@ -13,7 +13,7 @@ UdonSharp port of the Java ChessBoard library, for VRChat worlds. `PLAN.md` hold
 
 ## Compatibility with existing worlds
 
-From the first release (PLAN 16.1) on, worlds use the package, and updating must need nothing but importing the new version. Every change follows [docs/compatibility.md](docs/compatibility.md); in short:
+From the first release (PLAN 17.1) on, worlds use the package, and updating must need nothing but importing the new version. Every change follows [docs/compatibility.md](docs/compatibility.md); in short:
 
 - **Edit prefabs in place, never rebuild them:** keep every existing object, add only what's new. Recreating an object loses every world's overrides on it.
 - **Never rename, retype or remove a saved field in a way that loses a world's value**: a plain rename uses `[FormerlySerializedAs]` (kept forever); anything more keeps the old field hidden with a run-time fallback to it, or is avoided. There is no editor migrator: updated prefabs carry the rest. A field whose meaning changes is a new field.
@@ -22,7 +22,7 @@ From the first release (PLAN 16.1) on, worlds use the package, and updating must
 - **Keep the public API:** names, parameters, return codes and constants stay; a changed signature gets a new method and the old one forwards to it.
 - **Keep the text keys:** a key of `en.json` is never renamed or removed, and a text whose meaning changes gets a new key ([docs/api/text.md](docs/api/text.md#the-keys-are-api)).
 - **Changed defaults and behaviour that reach every world are deliberate**, and every release has a `CHANGELOG.md` entry saying what changed, what reaches existing worlds, and anything a world must do by hand.
-- **Test every release against the previous one** (the compatibility fixture, PLAN 16.1).
+- **Test every release against the previous one** (the compatibility fixture, PLAN 17.1).
 
 ## UdonSharp limits
 

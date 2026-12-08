@@ -84,7 +84,7 @@ A pack is a JSON object: `languageCode` (`de`, `ja`, …), `languageName` (`Deut
 
 ## The keys are API
 
-From the first release (16.1) on, the keys are public API, kept by [compatibility](../compatibility.md) rule 10:
+From the first release (17.1) on, the keys are public API, kept by [compatibility](../compatibility.md) rule 10:
 
 - **A key is never renamed or removed.** A world's pack holding the old key would fall back to English without a word: nothing logs a key that a pack has and nothing reads.
 - **A text whose meaning changes gets a new key**, so a world's pack doesn't keep saying the old thing in its language. The old key stays in `en.json`.
