@@ -3912,6 +3912,15 @@ public class ViewTest : ChessTest {
         CheckInt(cal.requestedYear, 2026, s + ": 2026's days asked for");
         CheckString(cal.monthLabel.text, Text("calendar_december"), s + ": the month's name");
         CheckString(cal.yearLabel.text, "2026", s + ": the year");
+        string[] weekdays = { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" };
+        string letters = "";
+        string expectedLetters = "";
+        for (int i = 0; i < 7; i++) {
+            letters += (i < cal.weekdayLabels.Length && Utilities.IsValid(cal.weekdayLabels[i])
+                ? cal.weekdayLabels[i].text : "?") + " ";
+            expectedLetters += Text("calendar_" + weekdays[i] + "_letter") + " ";
+        }
+        CheckString(letters, expectedLetters, s + ": the weekday letters, Sunday first");
         CheckInt(ChessPuzzleData._FirstWeekday(2026, 12), 2, s + ": December 2026 starts on Tuesday");
         CheckCell(cal, 1, 0, false, s + ": December 2026");
         CheckCell(cal, 2, 1, false, s + ": December 2026, its days unknown");

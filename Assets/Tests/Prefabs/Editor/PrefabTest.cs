@@ -728,6 +728,18 @@ public static class PrefabTest {
                 problems += SendsProblem(day, udon, "_SetDay" + (i + 1));
             }
         }
+        string[] weekdayNames = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+        Transform weekdays = cal.transform.Find("DaysOfWeek");
+        if (cal.weekdayLabels == null || cal.weekdayLabels.Length != 7 || weekdays == null) {
+            problems += " not 7 weekday labels;";
+        } else {
+            for (int i = 0; i < 7; i++) {
+                Transform day = weekdays.Find(weekdayNames[i]);
+                if (cal.weekdayLabels[i] == null || day == null || !cal.weekdayLabels[i].transform.IsChildOf(day)) {
+                    problems += " weekday " + i + " isn't DaysOfWeek/" + weekdayNames[i] + "'s label;";
+                }
+            }
+        }
         problems += SendsProblem(cal.monthMinusButton, udon, "_MonthMinus")
             + SendsProblem(cal.monthPlusButton, udon, "_MonthPlus")
             + SendsProblem(cal.yearMinusButton, udon, "_YearMinus")
