@@ -7,9 +7,11 @@ namespace SiggiChessBoard {
     // these; PGN export turns them into tags. Abstract because it is never placed as a component, only used for its
     // constants and static methods.
     public abstract class ChessGame : UdonSharpBehaviour {
-        // Modes. Fog of War comes later.
+        // Modes. Fog of War comes later. Puzzle (step 16.6, docs/puzzles.md) is a board's puzzle session, not a game:
+        // never logged, archived or exported, and never forced.
         public const int ModeStandard = 0;
         public const int ModeChess960 = 1;
+        public const int ModePuzzle = 2;
 
         // How a game ended, one per row of the Termination table in docs/game-endings.md. EndingNone is a game still
         // in progress. The winner is a separate value: ChessRules.White or Black, or ChessRules.NoColor for a draw

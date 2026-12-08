@@ -64,6 +64,33 @@ namespace SiggiChessBoard {
         // A side's piece set changed (step 13.6, SetPieceSetAs), nothing else: the position shown is the same. A join
         // that puts the joiner's preferred set on the board is told as ChangeJoined. Abandons no import.
         public const int ChangePieceSet = 18;
+        // Puzzle mode (step 16.6, docs/puzzles.md). A puzzle loaded, skipped (loading the next), a hint or the shown
+        // move: the puzzle's state changed without a move.
+        public const int ChangePuzzle = 19;
+        // A move of the puzzle played: the player's (one that solves it records its result too) or the opponent's.
+        public const int ChangePuzzleMove = 20;
+        // A wrong move: nothing played (the view puts the piece back), the puzzle marked failed and its result
+        // recorded. Listeners read the result from puzzleResult, since a received update can carry several changes.
+        public const int ChangePuzzleResult = 21;
+
+        // A puzzle's state (puzzleState, docs/puzzles.md, Solving): waiting for the next puzzle (the board shows the
+        // last one's position, or the starting position), an opponent's move about to be played, the player's turn,
+        // and solved.
+        public const int PuzzleLoading = 0;
+        public const int PuzzleOpponent = 1;
+        public const int PuzzlePlaying = 2;
+        public const int PuzzleSolved = 3;
+
+        // A puzzle's result (puzzleResult), recorded once: none yet, a win (solved with no wrong move), a loss (a
+        // wrong move), or unrated (a hint or the shown move came first, or a daily puzzle). The rating is the UI's.
+        public const int PuzzleResultNone = 0;
+        public const int PuzzleResultWin = 1;
+        public const int PuzzleResultLoss = 2;
+        public const int PuzzleResultUnrated = 3;
+
+        // Seconds before the opponent's first move, and before its replies, are played (on the board's owner).
+        public const float PuzzleOpponentDelay = 0.5f;
+        public const float PuzzleReplyDelay = 0.5f;
 
         // A touch that changes nothing is sent at most once in this many seconds (docs/inactivity.md), so players
         // fidgeting with pieces don't send the board's whole state every frame.
@@ -175,6 +202,25 @@ namespace SiggiChessBoard {
         [NonSerialized] public int lifecycle = LifecycleReset;
         // A ChessGame.Mode* value.
         [NonSerialized] public int mode = ChessGame.ModeStandard;
+
+        // The puzzle (step 16.6, docs/puzzles.md, Synced state) while mode is ChessGame.ModePuzzle: its Lichess id ("" for
+        // none), its date (yyyy-mm-dd for a daily puzzle, "" for a rated one), its rating and themes, and its solution as
+        // packed moves (the opponent's first move first), of which puzzleProgress have been played. The position is
+        // the board's own: the puzzle's FEN as the starting position and the moves played as the history. A new
+        // puzzle replaces them; while the next one loads they stay the last one's.
+        [NonSerialized] public string puzzleId = "";
+        [NonSerialized] public string puzzleDate = "";
+        [NonSerialized] public int puzzleRating;
+        [NonSerialized] public string puzzleThemes = "";
+        [NonSerialized] public int[] puzzleSolution = new int[0];
+        [NonSerialized] public int puzzleProgress;
+        // A Puzzle* state; whether a wrong move was made; whether the hint or the shown move is showing for the
+        // player's current move; and the result (PuzzleResult*), recorded once.
+        [NonSerialized] public int puzzleState = PuzzleLoading;
+        [NonSerialized] public bool puzzleFailed;
+        [NonSerialized] public bool puzzleHinted;
+        [NonSerialized] public bool puzzleShown;
+        [NonSerialized] public int puzzleResult = PuzzleResultNone;
 
         // The time control a reset board starts with, in seconds: 10+0.
         public const int DefaultBaseTime = 600;
@@ -361,8 +407,13 @@ namespace SiggiChessBoard {
             }
         }
 
-        // Passes a piece input's result on, telling the listeners when it's a rejection.
+        // Passes a piece input's result on, telling the listeners when it's a rejection. A wrong puzzle move that
+        // failed the puzzle (step 16.6) is a rejection sent as ChangePuzzleResult, which puts the piece back too.
         int NotifyIfRejected(int result) {
+            if (result == InputWrongPuzzleMove) {
+                NotifyChanged(ChangePuzzleResult);
+                return InputRejected;
+            }
             if (result == InputRejected) NotifyChanged(ChangeRejected);
             return result;
         }
@@ -560,6 +611,8 @@ namespace SiggiChessBoard {
 
         bool TouchCounts(string name, bool organizer) {
             if (replayMode) return lifecycle != LifecycleReset && MayControlReplay(name, organizer);
+            // A puzzle's player sits at either seat, whatever colour they solve for.
+            if (IsPuzzleSession()) return IsPlayer(name);
             return lifecycle == LifecycleInGame && IsSeated(state[ChessPosition.StateSideToMove], name);
         }
 
@@ -829,9 +882,11 @@ namespace SiggiChessBoard {
 
         // The legal moves from square in the game (for the legal-target highlights) into moves, which
         // ChessMoves.MaxMoves entries always hold, and how many there are: none unless a game is in progress and not
-        // in replay, with the side to move's flag not fallen. Promotions are four moves to one square.
+        // in replay, with the side to move's flag not fallen (in a puzzle session, only on the player's turn).
+        // Promotions are four moves to one square.
         public int LegalMovesFrom(int square, int[] moves) {
             if (lifecycle != LifecycleInGame || replayMode || FlaggedColor() != ChessRules.NoColor) return 0;
+            if (mode == ChessGame.ModePuzzle && puzzleState != PuzzlePlaying) return 0;
             if (square < 0 || square >= 64 || moves == null) return 0;
             int legalCount = ChessMoves.GenerateLegalMoves(board, state, legalMoves, true);
             int count = 0;
@@ -855,17 +910,7 @@ namespace SiggiChessBoard {
             int number;
             ChessFen.ParseFen(ChessFen.StartFen, board, state, out clock, out number);
             SetStartPosition(clock, number);
-
-            moveHistory = new int[InitialHistoryCapacity];
-            notation = new string[InitialHistoryCapacity];
-            clockHistory = new int[InitialHistoryCapacity];
-            halfmoveClocks = new int[InitialHistoryCapacity];
-            for (int i = 0; i < InitialHistoryCapacity; i++) {
-                notation[i] = "";
-                clockHistory[i] = -1;
-            }
-            moveCount = 0;
-            _RecheckNotation();
+            ClearHistory();
 
             replayMode = false;
             replayIndex = 0;
@@ -895,6 +940,7 @@ namespace SiggiChessBoard {
             winner = ChessRules.NoColor;
             lifecycle = LifecycleReset;
             mode = ChessGame.ModeStandard;
+            ClearPuzzle();
 
             baseTime = DefaultBaseTime;
             increment = DefaultIncrement;
@@ -909,6 +955,20 @@ namespace SiggiChessBoard {
             // The state is now a reset one, so it goes out as a reset if it's sent before the next change (a late
             // joiner's update after a test cleared the board would otherwise carry the change from before it).
             lastSentChange = ChangeReset;
+        }
+
+        // Empties the move history (no moves, new arrays at their first size).
+        void ClearHistory() {
+            moveHistory = new int[InitialHistoryCapacity];
+            notation = new string[InitialHistoryCapacity];
+            clockHistory = new int[InitialHistoryCapacity];
+            halfmoveClocks = new int[InitialHistoryCapacity];
+            for (int i = 0; i < InitialHistoryCapacity; i++) {
+                notation[i] = "";
+                clockHistory[i] = -1;
+            }
+            moveCount = 0;
+            _RecheckNotation();
         }
 
         // Makes the position in board and state the game's starting position, with these FEN counters, and shows it
@@ -975,10 +1035,12 @@ namespace SiggiChessBoard {
 
         // Whether the Join button of color applies to name: the seats are open (a reset board, the lobby or a loaded
         // board) and that seat is empty. A seat already held, by name or anyone else, has nothing to join. A board
-        // locked to its loader (step 13.2) is theirs to join first.
+        // locked to its loader (step 13.2) is theirs to join first. With Puzzle chosen (step 16.6) the table holds one
+        // player: the other seat can't be joined, by them either.
         public bool CanJoinAs(int color, string name) {
             if (color != ChessRules.White && color != ChessRules.Black) return false;
             if (name == null || name.Length == 0 || !SeatsOpen() || LockRefuses(name, false)) return false;
+            if (mode == ChessGame.ModePuzzle) return false;
             return (color == ChessRules.White ? whitePlayer : blackPlayer).Length == 0;
         }
 
@@ -996,12 +1058,16 @@ namespace SiggiChessBoard {
         // Empties the seat of color held by the player with this display name, before a game has started: in the
         // lobby and on a loaded board. Nothing is logged, since no game was played. A lobby whose last seat is
         // emptied goes back to reset (its snapshot dropped, as if nobody had joined); a loaded board stays loaded.
-        // Nobody can empty someone else's seat, organizers included: they reset the board instead.
+        // Nobody can empty someone else's seat, organizers included: they reset the board instead. A puzzle session
+        // (step 16.6) is left as the lobby is: its one seat emptied, the board is reset.
         public int LeaveSeatAs(int color, string name) {
             if (!CanLeaveSeatAs(color, name)) return InputRejected;
             if (color == ChessRules.White) whitePlayer = "";
             else blackPlayer = "";
-            if (lifecycle == LifecycleLobby && whitePlayer.Length == 0 && blackPlayer.Length == 0) _ClearState();
+            if ((lifecycle == LifecycleLobby || IsPuzzleSession()) && whitePlayer.Length == 0
+                && blackPlayer.Length == 0) {
+                _ClearState();
+            }
             NotifyChanged(ChangeLeft);
             return InputAccepted;
         }
@@ -1011,9 +1077,10 @@ namespace SiggiChessBoard {
         }
 
         // Whether the Leave button of color applies to name: name holds that seat, and no game has started (the lobby
-        // or a loaded board). Once a game has started, a reset is the only way out.
+        // or a loaded board), or in a puzzle session (step 16.6), which isn't a game. Once a game has started, a reset
+        // is the only way out.
         public bool CanLeaveSeatAs(int color, string name) {
-            if (lifecycle != LifecycleLobby && lifecycle != LifecycleLoaded) return false;
+            if (lifecycle != LifecycleLobby && lifecycle != LifecycleLoaded && !IsPuzzleSession()) return false;
             return IsSeated(color, name);
         }
 
@@ -1178,10 +1245,25 @@ namespace SiggiChessBoard {
             return lifecycle == LifecycleLobby && IsPlayer(name) && !IsModeForced();
         }
 
-        // Chooses Standard or Chess960.
+        public bool CanChoosePuzzle() {
+            return CanChoosePuzzleAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether name may choose Puzzle (step 16.6, docs/puzzles.md, The mode): as for any mode (CanSetModeAs, so
+        // never while the mode is forced), with exactly one seat taken (a puzzle table holds one player; a player in
+        // both seats takes two) and a puzzle source on the arbiter (ChessArbiter.puzzleSource).
+        public bool CanChoosePuzzleAs(string name) {
+            if (!CanSetModeAs(name)) return false;
+            if ((whitePlayer.Length == 0) == (blackPlayer.Length == 0)) return false;
+            return Utilities.IsValid(arbiter) && Utilities.IsValid(arbiter.puzzleSource);
+        }
+
+        // Chooses Standard, Chess960 or Puzzle (CanChoosePuzzleAs).
         public int SetModeAs(string name, int newMode) {
             if (!CanSetModeAs(name)) return InputRejected;
-            if (newMode != ChessGame.ModeStandard && newMode != ChessGame.ModeChess960) return InputRejected;
+            if (newMode == ChessGame.ModePuzzle) {
+                if (!CanChoosePuzzleAs(name)) return InputRejected;
+            } else if (newMode != ChessGame.ModeStandard && newMode != ChessGame.ModeChess960) return InputRejected;
             mode = newMode;
             NotifyChanged(ChangeSettings);
             return InputAccepted;
@@ -1247,9 +1329,10 @@ namespace SiggiChessBoard {
         }
 
         // Whether the Start button applies to name: a seated player in the lobby with both seats filled (a loaded
-        // board continues instead, see CanContinueAs).
+        // board continues instead, see CanContinueAs), not in Puzzle mode (StartPuzzleAs).
         public bool CanStartGameAs(string name) {
-            return lifecycle == LifecycleLobby && whitePlayer.Length != 0 && blackPlayer.Length != 0 && IsPlayer(name);
+            return lifecycle == LifecycleLobby && mode != ChessGame.ModePuzzle && whitePlayer.Length != 0
+                && blackPlayer.Length != 0 && IsPlayer(name);
         }
 
         // The Start button: a seated player starts the game once both seats are filled. Forced settings are applied
@@ -1393,28 +1476,15 @@ namespace SiggiChessBoard {
         // history (-1 without a clock) and the turn start resets to now. Refused unless a game is in progress and the
         // board isn't in replay, if the mover's time has run out, and for a move that isn't legal. Who may move, and
         // matching a drop to a move, are the input API's (step 7.4a). A move that checkmates or stalemates ends the
-        // game.
+        // game. Refused in a puzzle session (step 16.6), whose moves are checked against the solution (PuzzleMove).
         public int _PlayMoveAt(int move, double now) {
-            if (lifecycle != LifecycleInGame || replayMode) return InputRejected;
+            if (lifecycle != LifecycleInGame || replayMode || mode == ChessGame.ModePuzzle) return InputRejected;
             if (_FlaggedColorAt(now) != ChessRules.NoColor) return InputRejected;
             int legalCount = ChessMoves.GenerateLegalMoves(board, state, legalMoves, true);
-            bool legal = false;
-            for (int i = 0; i < legalCount; i++) {
-                if (legalMoves[i] == move) {
-                    legal = true;
-                    break;
-                }
-            }
-            if (!legal) return InputRejected;
+            if (!IsAmong(move, legalMoves, legalCount)) return InputRejected;
 
-            if (moveCount == moveHistory.Length) GrowHistory();
             int mover = state[ChessPosition.StateSideToMove];
-            notation[moveCount] = ChessNotation.MoveToSan(board, state, move, legalMoves, legalCount, sanScratch, true);
-            ChessPosition.MakeMove(board, state, move);
-            moveHistory[moveCount] = move;
-            halfmoveClocks[moveCount] = halfmoveClock;
-            halfmoveClock = ChessDraws.HalfmoveClockAfter(halfmoveClock, move);
-            if (mover == ChessRules.Black) moveNumber++;
+            AppendMove(move, legalCount);
 
             if (baseTime == ChessArbiter.NoClock) {
                 clockHistory[moveCount] = -1;
@@ -1444,6 +1514,28 @@ namespace SiggiChessBoard {
             }
             NotifyChanged(ChangeMove);
             return InputAccepted;
+        }
+
+        // Whether move is among the first count entries of moves.
+        static bool IsAmong(int move, int[] moves, int count) {
+            for (int i = 0; i < count; i++) {
+                if (moves[i] == move) return true;
+            }
+            return false;
+        }
+
+        // Plays move, one of the position's legal moves (the first legalCount of legalMoves, for its SAN), on the
+        // game position and records it in the history: the move, its SAN, the halfmove clock and the move number. The
+        // clock history entry and moveCount are the caller's.
+        void AppendMove(int move, int legalCount) {
+            if (moveCount == moveHistory.Length) GrowHistory();
+            int mover = state[ChessPosition.StateSideToMove];
+            notation[moveCount] = ChessNotation.MoveToSan(board, state, move, legalMoves, legalCount, sanScratch, true);
+            ChessPosition.MakeMove(board, state, move);
+            moveHistory[moveCount] = move;
+            halfmoveClocks[moveCount] = halfmoveClock;
+            halfmoveClock = ChessDraws.HalfmoveClockAfter(halfmoveClock, move);
+            if (mover == ChessRules.Black) moveNumber++;
         }
 
         // The draw the current position ends the game with by itself (docs/game-endings.md, Draw rules), checked
@@ -1688,9 +1780,10 @@ namespace SiggiChessBoard {
         // PGN, so a bot reading the output log finds every game (docs/game-endings.md: each client logs once, on the
         // transition), and hands it with that PGN and its Event and Site to every archive on the arbiter
         // (docs/archive.md), each keeping what it wants. A game with no moves isn't logged, nor is a game played on
-        // untimed after a flag fall with no move since the flag fell (step 12.9): the timed game holds them.
+        // untimed after a flag fall with no move since the flag fell (step 12.9): the timed game holds them. A puzzle
+        // session (step 16.6) is no game and is never logged.
         void LogGame(int logEnding, int logWinner) {
-            if (moveCount == 0 || moveCount == flagFallPly) return;
+            if (moveCount == 0 || moveCount == flagFallPly || mode == ChessGame.ModePuzzle) return;
             lastLoggedPgn = PgnWith(logEnding, logWinner);
             loggedGames++;
             Debug.Log("[ChessPGN]\n" + lastLoggedPgn);
@@ -1890,17 +1983,30 @@ namespace SiggiChessBoard {
         }
 
         // Whether name may move now: a game in progress, not in replay, the side to move's flag not fallen, and name
-        // seated as the side to move.
+        // seated as the side to move. In a puzzle session (step 16.6): the player's turn (PuzzlePlaying) and name in
+        // the seat, whichever colour that is.
         bool MayMove(string name) {
             if (lifecycle != LifecycleInGame || replayMode) return false;
+            if (mode == ChessGame.ModePuzzle) return puzzleState == PuzzlePlaying && IsPlayer(name);
             if (FlaggedColor() != ChessRules.NoColor) return false;
             return IsSeated(state[ChessPosition.StateSideToMove], name);
         }
 
         // Matches from-to (and the promotion, NoPieceType for a plain drop) against the legal moves and plays a single
         // match. A plain drop matching promotions answers InputPromotionNeeded. A castle matches a plain drop on its
-        // rook's square, or on the king's destination when no other move does.
+        // rook's square, or on the king's destination when no other move does. In a puzzle session the match is
+        // checked against the solution instead of being played (PuzzleMove).
         int DropAs(string name, int from, int to, int promotion) {
+            int move;
+            int result = MatchDropAs(name, from, to, promotion, out move);
+            if (result != InputAccepted) return result;
+            return mode == ChessGame.ModePuzzle ? PuzzleMove(move) : _PlayMove(move);
+        }
+
+        // Finds the legal move a drop matches (DropAs): InputAccepted with it in move, otherwise InputRejected or
+        // InputPromotionNeeded (move 0).
+        int MatchDropAs(string name, int from, int to, int promotion, out int move) {
+            move = 0;
             if (!MayMove(name)) return InputRejected;
             if (from < 0 || from >= 64 || to < 0 || to >= 64 || from == to) return InputRejected;
             int legalCount = ChessMoves.GenerateLegalMoves(board, state, legalMoves, true);
@@ -1908,25 +2014,28 @@ namespace SiggiChessBoard {
             int matches = 0;
             int castle = 0;
             for (int i = 0; i < legalCount; i++) {
-                int move = legalMoves[i];
-                if (((move >> ChessRules.MoveFromShift) & ChessRules.MoveSquareMask) != from) continue;
-                if (((move >> ChessRules.MoveCastleShift) & 1) != 0) {
+                int candidate = legalMoves[i];
+                if (((candidate >> ChessRules.MoveFromShift) & ChessRules.MoveSquareMask) != from) continue;
+                if (((candidate >> ChessRules.MoveCastleShift) & 1) != 0) {
                     // No other move goes to a castle's rook square (the king's own rook stands there), but one can
                     // end on its destination.
                     if (promotion != ChessRules.NoPieceType) continue;
-                    if (((move >> ChessRules.MoveToShift) & ChessRules.MoveSquareMask) == to) return _PlayMove(move);
-                    if (CastleDestination(move) == to) castle = move;
+                    if (((candidate >> ChessRules.MoveToShift) & ChessRules.MoveSquareMask) == to) {
+                        move = candidate;
+                        return InputAccepted;
+                    }
+                    if (CastleDestination(candidate) == to) castle = candidate;
                     continue;
                 }
-                if (((move >> ChessRules.MoveToShift) & ChessRules.MoveSquareMask) != to) continue;
-                int movePromotion = (move >> ChessRules.MovePromotionShift) & ChessRules.MoveTypeMask;
+                if (((candidate >> ChessRules.MoveToShift) & ChessRules.MoveSquareMask) != to) continue;
+                int movePromotion = (candidate >> ChessRules.MovePromotionShift) & ChessRules.MoveTypeMask;
                 if (promotion != ChessRules.NoPieceType && movePromotion != promotion) continue;
-                found = move;
+                found = candidate;
                 matches++;
             }
-            if (matches == 0) return castle != 0 ? _PlayMove(castle) : InputRejected;
             if (matches > 1) return InputPromotionNeeded;
-            return _PlayMove(found);
+            move = matches == 1 ? found : castle;
+            return move != 0 ? InputAccepted : InputRejected;
         }
 
         // The square a castle puts the king on: g or c on its back rank, by the side of its rook.
@@ -1954,9 +2063,10 @@ namespace SiggiChessBoard {
         }
 
         // Whether the game is being played: in progress and the side to move's flag not fallen. Replay doesn't pause
-        // anything but moves, so the buttons below that aren't moves work in replay too.
+        // anything but moves, so the buttons below that aren't moves work in replay too. A puzzle session (step 16.6)
+        // isn't a game: no resigning, draws or takebacks.
         bool GameRunning() {
-            return lifecycle == LifecycleInGame && FlaggedColor() == ChessRules.NoColor;
+            return lifecycle == LifecycleInGame && mode != ChessGame.ModePuzzle && FlaggedColor() == ChessRules.NoColor;
         }
 
         public bool CanResign(int color) {
@@ -2102,9 +2212,10 @@ namespace SiggiChessBoard {
         }
 
         // Whether name may enter replay: a game in progress or ended, not already in replay, and name may work the
-        // replay controls. A loaded game is always in replay.
+        // replay controls. A loaded game is always in replay. A puzzle session (step 16.6) has no replay.
         public bool CanEnterReplayAs(string name, bool organizer) {
             if (lifecycle != LifecycleInGame && lifecycle != LifecycleEnded) return false;
+            if (mode == ChessGame.ModePuzzle) return false;
             return !replayMode && MayControlReplay(name, organizer);
         }
 
@@ -2889,6 +3000,339 @@ namespace SiggiChessBoard {
             ShowPly(moveCount);
             replayMode = false;
             NotifyChanged(ChangeContinued);
+            return InputAccepted;
+        }
+
+        // ---- Puzzles (step 16.6, docs/puzzles.md) ----
+        // One player solves puzzles at the table. Chosen in the lobby (SetModeAs with ChessGame.ModePuzzle, while one
+        // seat is taken), a session starts with StartPuzzleAs (lifecycle InGame, no game ID, no clocks) and runs until
+        // the board is reset or the player leaves. Each puzzle is put on the board by LoadPuzzleAs (the UI downloads it
+        // on the player's client, ChessPuzzleSource): its FEN as the starting position, its solution kept. The
+        // opponent's moves are the solution's, played by the board's owner after a delay; the player's moves are
+        // checked against it. Nothing is logged and there are no draws, resignations, takebacks or replay. The rating
+        // isn't the board's: it records the result (puzzleResult), and the UI applies it on the player's client.
+
+        // Not synced: how many reply events are on their way (SchedulePuzzleReply); only the last acts.
+        int puzzleRepliesPending;
+        // Scratch for checking a puzzle and for whether a move mates.
+        byte[] puzzleCheckBoard = new byte[64];
+        int[] puzzleCheckState = new int[ChessPosition.StateLength];
+        int[] puzzleCheckMoves = new int[ChessMoves.MaxMoves];
+
+        // What PuzzleMove answers for a wrong move, which the piece inputs turn into InputRejected told as
+        // ChangePuzzleResult (NotifyIfRejected). Never returned by a public method.
+        const int InputWrongPuzzleMove = -1;
+
+        // Whether the board is in a puzzle session: Puzzle mode, started.
+        public bool IsPuzzleSession() {
+            return mode == ChessGame.ModePuzzle && lifecycle == LifecycleInGame;
+        }
+
+        // Puts the puzzle fields back to none (a reset, a new session).
+        void ClearPuzzle() {
+            puzzleId = "";
+            puzzleDate = "";
+            puzzleRating = 0;
+            puzzleThemes = "";
+            puzzleSolution = new int[0];
+            puzzleProgress = 0;
+            puzzleState = PuzzleLoading;
+            puzzleFailed = false;
+            puzzleHinted = false;
+            puzzleShown = false;
+            puzzleResult = PuzzleResultNone;
+        }
+
+        // The colour the player solves for (ChessRules.White or Black): the side to move after the opponent's first
+        // move, whichever seat they took. NoColor outside Puzzle mode and before the first puzzle is loaded.
+        public int PuzzleColor() {
+            if (mode != ChessGame.ModePuzzle || puzzleSolution.Length == 0) return ChessRules.NoColor;
+            int toMove = state[ChessPosition.StateSideToMove];
+            // The history holds the puzzle's moves played so far, from its starting position (the opponent to move).
+            return moveCount % 2 == 0 ? ChessRules.OtherColor(toMove) : toMove;
+        }
+
+        // Whether views draw the board turned half round (docs/puzzles.md, Orientation): in a puzzle session, with a
+        // seat taken and a puzzle loaded, when the colour solved for isn't that seat's, so the player's colour has its
+        // home ranks at the player's end. Never outside puzzle mode.
+        public bool ViewTurned() {
+            if (!IsPuzzleSession()) return false;
+            int color = PuzzleColor();
+            if (color == ChessRules.NoColor) return false;
+            int seat = whitePlayer.Length != 0 ? ChessRules.White
+                : blackPlayer.Length != 0 ? ChessRules.Black : ChessRules.NoColor;
+            return seat != ChessRules.NoColor && seat != color;
+        }
+
+        // The square of the piece the hint points at (the solution's next move's from square) while the hint shows,
+        // ChessRules.NoSquare otherwise.
+        public int PuzzleHintSquare() {
+            if (!IsPuzzleSession() || !puzzleHinted || puzzleState != PuzzlePlaying) return ChessRules.NoSquare;
+            if (puzzleProgress >= puzzleSolution.Length) return ChessRules.NoSquare;
+            return (puzzleSolution[puzzleProgress] >> ChessRules.MoveFromShift) & ChessRules.MoveSquareMask;
+        }
+
+        // The move Show Next Move shows (packed: the solution's next move) while it shows, 0 otherwise.
+        public int PuzzleShownMove() {
+            if (!IsPuzzleSession() || !puzzleShown || puzzleState != PuzzlePlaying) return 0;
+            if (puzzleProgress >= puzzleSolution.Length) return 0;
+            return puzzleSolution[puzzleProgress];
+        }
+
+        public int StartPuzzle() {
+            return StartPuzzleAs(ChessUtil._LocalName(""));
+        }
+
+        public bool CanStartPuzzle() {
+            return CanStartPuzzleAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether the Puzzle Controls' Start applies to name: the seated player in the lobby with Puzzle chosen.
+        public bool CanStartPuzzleAs(string name) {
+            return lifecycle == LifecycleLobby && mode == ChessGame.ModePuzzle && IsPlayer(name);
+        }
+
+        // Starts a puzzle session (CanStartPuzzleAs): lifecycle InGame with no game ID and no clock (a forced clock
+        // isn't applied: a session has none), waiting for its first puzzle (PuzzleLoading; the board keeps showing
+        // the starting position). Told as ChangeStarted.
+        public int StartPuzzleAs(string name) {
+            if (!CanStartPuzzleAs(name)) return InputRejected;
+            ClearPuzzle();
+            gameId = "";
+            continuedFrom = "";
+            baseTime = ChessArbiter.NoClock;
+            increment = 0;
+            whiteTime = 0;
+            blackTime = 0;
+            turnStart = 0;
+            lifecycle = LifecycleInGame;
+            NotifyChanged(ChangeStarted);
+            return InputAccepted;
+        }
+
+        public int LoadPuzzle(string id, string fen, int[] solution, int rating, string themes, string date) {
+            return LoadPuzzleAs(ChessUtil._LocalName(""), id, fen, solution, rating, themes, date);
+        }
+
+        public bool CanLoadPuzzle() {
+            return CanLoadPuzzleAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether name may load a puzzle: the player of a puzzle session, at any point of it (one under way is
+        // replaced, recording nothing, as a skip does).
+        public bool CanLoadPuzzleAs(string name) {
+            return IsPuzzleSession() && IsPlayer(name);
+        }
+
+        // Puts a puzzle on the board (CanLoadPuzzleAs): its Lichess id (not empty), the position before the
+        // opponent's first move as a FEN, its solution as packed moves (ChessPuzzleSource.puzzleSolution: the
+        // opponent's first move, then the player's and the opponent's in turn; at least two, each legal in turn),
+        // its rating and themes, and its date (yyyy-mm-dd for a daily puzzle, which is never rated; "" for a rated
+        // one). The FEN becomes the starting position with no moves played, the puzzle's state PuzzleOpponent, and
+        // the opponent's first move follows after PuzzleOpponentDelay. Refused, changing nothing, for a FEN that
+        // doesn't parse or a solution that doesn't replay from it. Told as ChangePuzzle.
+        public int LoadPuzzleAs(string name, string id, string fen, int[] solution, int rating, string themes,
+            string date) {
+            if (!CanLoadPuzzleAs(name)) return InputRejected;
+            if (id == null || id.Length == 0 || fen == null || solution == null || solution.Length < 2) {
+                return InputRejected;
+            }
+            int clock;
+            int number;
+            if (!ChessFen.ParseFen(fen, puzzleCheckBoard, puzzleCheckState, out clock, out number)) {
+                return InputRejected;
+            }
+            for (int i = 0; i < solution.Length; i++) {
+                int count = ChessMoves.GenerateLegalMoves(puzzleCheckBoard, puzzleCheckState, puzzleCheckMoves, true);
+                if (!IsAmong(solution[i], puzzleCheckMoves, count)) return InputRejected;
+                ChessPosition.MakeMove(puzzleCheckBoard, puzzleCheckState, solution[i]);
+            }
+
+            ChessFen.ParseFen(fen, board, state, out clock, out number);
+            SetStartPosition(clock, number);
+            ClearHistory();
+            ClearPuzzle();
+            puzzleId = id;
+            puzzleDate = date == null ? "" : date;
+            puzzleRating = rating;
+            puzzleThemes = themes == null ? "" : themes;
+            int[] copy = new int[solution.Length];
+            Array.Copy(solution, copy, solution.Length);
+            puzzleSolution = copy;
+            puzzleState = PuzzleOpponent;
+            SchedulePuzzleReply(PuzzleOpponentDelay);
+            NotifyChanged(ChangePuzzle);
+            return InputAccepted;
+        }
+
+        // Asks for the opponent's next move to be played in delay seconds (_PuzzleReplyDue). The client asking owns the
+        // board (it has just sent the change that asked).
+        void SchedulePuzzleReply(float delay) {
+            puzzleRepliesPending++;
+            SendCustomEventDelayedSeconds(nameof(_PuzzleReplyDue), delay);
+        }
+
+        // The delayed event of SchedulePuzzleReply: only the last one asked for acts (an earlier one belongs to a
+        // puzzle or a move since replaced), and only on the board's owner, which plays the opponent's move
+        // (_PlayPuzzleReply) if one is still due. Public for SendCustomEventDelayedSeconds.
+        public void _PuzzleReplyDue() {
+            if (puzzleRepliesPending > 0) puzzleRepliesPending--;
+            if (puzzleRepliesPending > 0 || !Networking.IsOwner(gameObject)) return;
+            _PlayPuzzleReply();
+        }
+
+        // Plays the opponent's move now if one is due (PuzzleOpponent): the solution's next move, after which it's the
+        // player's turn, or the puzzle is solved if the solution ends there. Told as ChangePuzzleMove. Public for tests,
+        // which needn't wait for the delay.
+        public int _PlayPuzzleReply() {
+            if (!IsPuzzleSession() || puzzleState != PuzzleOpponent) return InputRejected;
+            if (puzzleProgress >= puzzleSolution.Length) return InputRejected;
+            int move = puzzleSolution[puzzleProgress];
+            int legalCount = ChessMoves.GenerateLegalMoves(board, state, legalMoves, true);
+            if (!IsAmong(move, legalMoves, legalCount)) return InputRejected;
+            AppendPuzzleMove(move, legalCount);
+            puzzleProgress++;
+            if (puzzleProgress >= puzzleSolution.Length) SolvePuzzle();
+            else puzzleState = PuzzlePlaying;
+            NotifyChanged(ChangePuzzleMove);
+            return InputAccepted;
+        }
+
+        // Records a puzzle move (a legal one; legalCount of legalMoves are the position's) as the history's next, with
+        // no clock.
+        void AppendPuzzleMove(int move, int legalCount) {
+            AppendMove(move, legalCount);
+            clockHistory[moveCount] = -1;
+            moveCount++;
+            puzzleHinted = false;
+            puzzleShown = false;
+        }
+
+        // The puzzle is solved: its result is a win, unless one was recorded already.
+        void SolvePuzzle() {
+            puzzleState = PuzzleSolved;
+            RecordPuzzleResult(PuzzleResultWin);
+        }
+
+        // Records result, once: the first one recorded stays. A daily puzzle (puzzleDate set) is always unrated.
+        void RecordPuzzleResult(int result) {
+            if (puzzleResult != PuzzleResultNone) return;
+            puzzleResult = puzzleDate.Length != 0 ? PuzzleResultUnrated : result;
+        }
+
+        // The player's move in a puzzle (a legal move, on their turn, from a drop, a promotion or the second Show Next
+        // Move): played if it's the solution's next move, or a checkmate where the solution's move mates too (as
+        // Lichess accepts any mate); then the opponent's reply follows after PuzzleReplyDelay, or, after the
+        // solution's last move or a mate, the puzzle is solved (a win, if no result was recorded). Told as
+        // ChangePuzzleMove. Any other move is wrong: nothing is played, and the first wrong move marks the puzzle
+        // failed and records a loss (unless a result was recorded already), answered as InputWrongPuzzleMove (told
+        // as ChangePuzzleResult); a later one is a plain rejection. The player keeps trying from the same position.
+        int PuzzleMove(int move) {
+            int expected = puzzleSolution[puzzleProgress];
+            bool mate = move != expected && Mates(move) && Mates(expected);
+            if (move != expected && !mate) {
+                if (puzzleFailed) return InputRejected;
+                puzzleFailed = true;
+                RecordPuzzleResult(PuzzleResultLoss);
+                return InputWrongPuzzleMove;
+            }
+            int legalCount = ChessMoves.GenerateLegalMoves(board, state, legalMoves, true);
+            AppendPuzzleMove(move, legalCount);
+            puzzleProgress = mate ? puzzleSolution.Length : puzzleProgress + 1;
+            if (puzzleProgress >= puzzleSolution.Length) SolvePuzzle();
+            else {
+                puzzleState = PuzzleOpponent;
+                SchedulePuzzleReply(PuzzleReplyDelay);
+            }
+            NotifyChanged(ChangePuzzleMove);
+            return InputAccepted;
+        }
+
+        // Whether move (legal in the game position) checkmates.
+        bool Mates(int move) {
+            Array.Copy(board, puzzleCheckBoard, 64);
+            Array.Copy(state, puzzleCheckState, ChessPosition.StateLength);
+            ChessPosition.MakeMove(puzzleCheckBoard, puzzleCheckState, move);
+            int count = ChessMoves.GenerateLegalMoves(puzzleCheckBoard, puzzleCheckState, puzzleCheckMoves, true);
+            return ChessMoves.PositionStatus(puzzleCheckBoard, puzzleCheckState, count, true)
+                == ChessMoves.StatusCheckmate;
+        }
+
+        public int PuzzleHint() {
+            return PuzzleHintAs(ChessUtil._LocalName(""));
+        }
+
+        public bool CanPuzzleHint() {
+            return CanPuzzleHintAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether name may ask for a hint: the player, on their turn, with no hint showing yet for this move.
+        public bool CanPuzzleHintAs(string name) {
+            return IsPuzzleSession() && puzzleState == PuzzlePlaying && !puzzleHinted && IsPlayer(name);
+        }
+
+        // The Hint button (CanPuzzleHintAs): shows the piece to move (PuzzleHintSquare) until the player's next move,
+        // and makes the puzzle unrated unless a result was recorded already. Told as ChangePuzzle.
+        public int PuzzleHintAs(string name) {
+            if (!CanPuzzleHintAs(name)) return InputRejected;
+            puzzleHinted = true;
+            RecordPuzzleResult(PuzzleResultUnrated);
+            NotifyChanged(ChangePuzzle);
+            return InputAccepted;
+        }
+
+        public int PuzzleShowMove() {
+            return PuzzleShowMoveAs(ChessUtil._LocalName(""));
+        }
+
+        public bool CanPuzzleShowMove() {
+            return CanPuzzleShowMoveAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether name may press Show Next Move: the player, on their turn (pressed again, it plays the move).
+        public bool CanPuzzleShowMoveAs(string name) {
+            return IsPuzzleSession() && puzzleState == PuzzlePlaying && IsPlayer(name);
+        }
+
+        // The Show Next Move button (CanPuzzleShowMoveAs): the first press shows the solution's next move
+        // (PuzzleShownMove) until the player's next move, making the puzzle unrated unless a result was recorded
+        // already, told as ChangePuzzle; pressed again while it shows, it plays that move for the player, as their
+        // own correct move (ChangePuzzleMove).
+        public int PuzzleShowMoveAs(string name) {
+            if (!CanPuzzleShowMoveAs(name)) return InputRejected;
+            if (puzzleShown) {
+                TouchAs(name, false);
+                return PuzzleMove(puzzleSolution[puzzleProgress]);
+            }
+            puzzleShown = true;
+            RecordPuzzleResult(PuzzleResultUnrated);
+            NotifyChanged(ChangePuzzle);
+            return InputAccepted;
+        }
+
+        public int PuzzleSkip() {
+            return PuzzleSkipAs(ChessUtil._LocalName(""));
+        }
+
+        public bool CanPuzzleSkip() {
+            return CanPuzzleSkipAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether name may move on to the next puzzle: the player of a puzzle session with a puzzle on the board
+        // (under way or solved; not while one is loading).
+        public bool CanPuzzleSkipAs(string name) {
+            return IsPuzzleSession() && puzzleState != PuzzleLoading && IsPlayer(name);
+        }
+
+        // Skip Puzzle or Next Puzzle (CanPuzzleSkipAs): the puzzle is left as it is (skipping records nothing), its
+        // position still shown, and the board waits for the next (PuzzleLoading) while the UI fetches it. An opponent's
+        // move still due isn't played. Told as ChangePuzzle.
+        public int PuzzleSkipAs(string name) {
+            if (!CanPuzzleSkipAs(name)) return InputRejected;
+            puzzleState = PuzzleLoading;
+            puzzleHinted = false;
+            puzzleShown = false;
+            NotifyChanged(ChangePuzzle);
             return InputAccepted;
         }
 

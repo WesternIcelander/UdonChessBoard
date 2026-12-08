@@ -11,6 +11,10 @@ The standard starting position.
 - PGN: `[Variant "Chess960"]`, `[SetUp "1"]` and the starting `FEN`.
 - **Implementation:** `ChessGame.Chess960Position(index, board, state)` sets up position `index` (0 to `Chess960Count` − 1) in Scharnagl's numbering, where 518 (`Chess960StandardIndex`) is the standard position: the light-squared bishop on file `2 × (index mod 4) + 1`, the dark-squared one on `2 × (index / 4 mod 4)`, the queen on empty square `index / 16 mod 6`, the knights by `index / 96` (0 to 9) from the usual table, then rook, king, rook. It sets White to move, every castling right, the king and rook files and the king squares, and returns `false` for an index out of range. `Chess960Fen(index)` gives the same position as `ChessFen.WriteFen` writes it (Shredder castling letters unless the rooks are on a and h). The board picks the index with `_RandomChess960Index()` (`UnityEngine.Random.Range`) when Start is pressed.
 
+## Puzzle
+
+`ChessGame.ModePuzzle` (step 16.6): one player at a table solves Lichess puzzles instead of a game. It's chosen in the lobby while one seat is taken and can't be forced (the forced mode stays Standard or Chess960). A puzzle session isn't a game: never logged, archived or exported. See [Puzzles](puzzles.md).
+
 ## Fog of War (later)
 
 **Deferred: not part of the first version.** The first version offers Standard Chess and Chess960. The rules core still includes the `prohibitSelfCheck` option described below, so Fog of War can be added later without reworking it. Everything else in this subsection is a sketch for that later work.

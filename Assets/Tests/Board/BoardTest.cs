@@ -109,7 +109,7 @@ public class BoardTest : ChessTest {
 
     // The second frame: snapshots, listeners and scenarios (7.9 to 7.12), sync, ownership and inactivity (8.3 to 8.5),
     // playing on untimed after a flag fall (12.9), the synced piece sets (13.6), who may touch the pieces (9.2) and
-    // pick them up (9.3c).
+    // pick them up (9.3c), and puzzle mode (16.6).
     public void RunSyncChecks() {
         TestSnapshot();
         TestListeners();
@@ -121,6 +121,7 @@ public class BoardTest : ChessTest {
         TestInactivity();
         TestTouchPieces();
         TestCanPickUp();
+        TestPuzzles();
         board._ClearState();
         SendCustomEventDelayedFrames(nameof(RunFillChecks), 1);
     }
@@ -362,7 +363,9 @@ public class BoardTest : ChessTest {
         board.JoinAs(ChessRules.Black, "Bob");
         CheckInt(board.SetModeAs("Bob", ChessGame.ModeStandard), ChessBoard.InputAccepted, "mode: black player sets it");
         CheckInt(board.mode, ChessGame.ModeStandard, "mode: now Standard");
-        CheckInt(board.SetModeAs("Bob", 2), ChessBoard.InputRejected, "mode: unknown mode 2 rejected");
+        CheckInt(board.SetModeAs("Bob", ChessGame.ModePuzzle), ChessBoard.InputRejected,
+            "mode: Puzzle rejected with both seats taken");
+        CheckInt(board.SetModeAs("Bob", 3), ChessBoard.InputRejected, "mode: unknown mode 3 rejected");
         CheckInt(board.SetModeAs("Bob", -1), ChessBoard.InputRejected, "mode: unknown mode -1 rejected");
         CheckInt(board.mode, ChessGame.ModeStandard, "mode: unchanged by unknown modes");
 
@@ -6742,5 +6745,462 @@ public class BoardTest : ChessTest {
         board.RemoveListener(this);
         board.importer = frameBoardImporter;
         Finish();
+    }
+
+    // ---- 16.6: puzzle mode ----
+
+    // A mate in two made up for these checks, solved as White: the opponent's ...Kg8, then Bc4+ Kh8 and Rb8#, where
+    // Rd8# mates too (an alternative mate). Before Bc4+ neither rook mates (the king has f7), so the only mate is the
+    // last move's.
+    const string MateInTwoFen = "7k/6pp/8/8/8/B7/4BPPP/1R1R2K1 b - - 0 1";
+    const string MateInTwoUci = "h8g8 e2c4 g8h8 b1b8";
+    // Lichess puzzle zICI2 (slot 04200), solved as White, with a promotion that doesn't mate: ...Rd2 h8=Q Rxc2+ Kb1.
+    const string PromotionPuzzleFen = "3r4/p6P/8/2p5/2B1pk2/5p2/PPP3r1/2K2R2 b - - 0 53";
+    const string PromotionPuzzleUci = "d8d2 h7h8q d2c2 c1b1";
+    // Lichess puzzle fAmK9 (slot 04200), ending in a promotion that mates: ...Rxb3 Qg8+ Qxg8 hxg8=Q#. Any piece mates
+    // there (the pawn leaving h7 opens the h-file for Rh1), so a knight is accepted as another mate.
+    const string MatingPromotionFen = "2rq3k/1b3p1P/pp2p3/n7/Pr2PP2/1PbB2Q1/1P6/1K4RR b - - 3 29";
+    const string MatingPromotionUci = "b4b3 g3g8 d8g8 h7g8q";
+    // Lichess puzzle ctYLN (slot 04200), solved as Black: Kh4 Qf4+ g4 Qxg4#.
+    const string BlackPuzzleFen = "1rb3k1/pp2Q2p/6p1/2pp2N1/2P1B3/4q1K1/P1P3PP/R6R w - - 3 20";
+    const string BlackPuzzleUci = "g3h4 e3f4 g2g4 f4g4";
+
+    int[] PuzzleSolution(string fen, string uci) {
+        int[] solution;
+        int color;
+        if (!ChessPuzzleData._ConvertMoves(fen, uci, out solution, out color)) return new int[0];
+        return solution;
+    }
+
+    // A puzzle session started by Ana in the seat of color.
+    void PuzzleSession(int color) {
+        board._ClearState();
+        board.JoinAs(color, "Ana");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        board.StartPuzzleAs("Ana");
+    }
+
+    // A session in Ana's seat of color with a puzzle loaded (rated) and the opponent's first move played.
+    void PuzzleAtFirstMove(int color, string fen, string uci, string date) {
+        PuzzleSession(color);
+        board.LoadPuzzleAs("Ana", "test", fen, PuzzleSolution(fen, uci), 1500, "mate mateIn2", date);
+        board._PlayPuzzleReply();
+    }
+
+    void TestPuzzles() {
+        NothingForced();
+        int logged = board.loggedGames;
+        TestPuzzleChoosing();
+        TestPuzzleStart();
+        TestPuzzleLoad();
+        TestPuzzleSolving();
+        TestPuzzleWrongMove();
+        TestPuzzlePromotion();
+        TestPuzzleHintAndShow();
+        TestPuzzleSkip();
+        TestPuzzleViewTurned();
+        TestPuzzleNoGame();
+        CheckInt(board.loggedGames, logged, "puzzle: nothing logged");
+    }
+
+    void TestPuzzleChoosing() {
+        Check(Utilities.IsValid(board.arbiter) && Utilities.IsValid(board.arbiter.puzzleSource),
+            "puzzle: the test board's arbiter has a puzzle source", "no arbiter or no puzzleSource");
+
+        LobbyWithTwoPlayers();
+        Check(!board.CanChoosePuzzleAs("Ana"), "puzzle: can't choose with two seats taken", "CanChoosePuzzleAs true");
+        CheckInt(board.SetModeAs("Ana", ChessGame.ModePuzzle), ChessBoard.InputRejected,
+            "puzzle: refused with two seats taken");
+
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        board.JoinAs(ChessRules.Black, "Ana");
+        Check(!board.CanChoosePuzzleAs("Ana"), "puzzle: can't choose with one player in both seats",
+            "CanChoosePuzzleAs true");
+
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        Check(!board.CanChoosePuzzleAs("Bob"), "puzzle: a bystander can't choose it", "CanChoosePuzzleAs true");
+        Check(board.CanChoosePuzzleAs("Ana"), "puzzle: one seat taken, can choose it", "CanChoosePuzzleAs false");
+        CheckInt(board.SetModeAs("Ana", ChessGame.ModePuzzle), ChessBoard.InputAccepted, "puzzle: chosen");
+        CheckInt(board.mode, ChessGame.ModePuzzle, "puzzle: mode Puzzle");
+        CheckInt(board.lastChange, ChessBoard.ChangeSettings, "puzzle: chosen told as ChangeSettings");
+        Check(!board.CanJoinAs(ChessRules.Black, "Bob"), "puzzle: the other seat can't be joined",
+            "CanJoinAs true");
+        CheckInt(board.JoinAs(ChessRules.Black, "Bob"), ChessBoard.InputRejected, "puzzle: second join refused");
+        CheckInt(board.JoinAs(ChessRules.Black, "Ana"), ChessBoard.InputRejected,
+            "puzzle: second join refused for the player too");
+        CheckInt(board.JoinAs(ChessRules.White, "Ana"), ChessBoard.InputAccepted,
+            "puzzle: joining one's own seat again accepted");
+        CheckSeats("Ana", "", "puzzle: chosen");
+        Check(!board.CanStartGameAs("Ana"), "puzzle: no game Start", "CanStartGameAs true");
+        CheckInt(board.SetModeAs("Ana", ChessGame.ModeStandard), ChessBoard.InputAccepted, "puzzle: back to Standard");
+        CheckInt(board.JoinAs(ChessRules.Black, "Bob"), ChessBoard.InputAccepted,
+            "puzzle: the other seat open again in Standard");
+
+        // Forced mode: Puzzle can't be chosen (nor any mode).
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        board.gameSettings |= ChessArbiter.SettingModeForced;
+        CheckInt(board.SetModeAs("Ana", ChessGame.ModePuzzle), ChessBoard.InputRejected,
+            "puzzle: refused while the mode is forced");
+
+        // No puzzle source: no puzzle mode.
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        if (Utilities.IsValid(board.arbiter)) {
+            ChessPuzzleSource source = board.arbiter.puzzleSource;
+            board.arbiter.puzzleSource = null;
+            Check(!board.CanChoosePuzzleAs("Ana"), "puzzle: can't choose without a source", "CanChoosePuzzleAs true");
+            CheckInt(board.SetModeAs("Ana", ChessGame.ModePuzzle), ChessBoard.InputRejected,
+                "puzzle: refused without a source");
+            board.arbiter.puzzleSource = source;
+        }
+
+        // Leaving the seat with Puzzle chosen resets the lobby, as for any mode.
+        board._ClearState();
+        board.JoinAs(ChessRules.Black, "Ana");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        CheckInt(board.LeaveSeatAs(ChessRules.Black, "Ana"), ChessBoard.InputAccepted, "puzzle: lobby seat left");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleReset, "puzzle: lobby left is reset");
+        CheckInt(board.mode, ChessGame.ModeStandard, "puzzle: lobby left back to Standard");
+    }
+
+    void TestPuzzleStart() {
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        Check(!board.CanStartPuzzleAs("Ana"), "puzzle start: not before Puzzle is chosen", "CanStartPuzzleAs true");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        board.SetClockAs("Ana", 300, 2);
+        Check(!board.CanStartPuzzleAs("Bob"), "puzzle start: not by a bystander", "CanStartPuzzleAs true");
+        CheckInt(board.StartPuzzleAs("Bob"), ChessBoard.InputRejected, "puzzle start: bystander refused");
+        CheckInt(board.StartGameAs("Ana"), ChessBoard.InputRejected, "puzzle start: no game started");
+        CheckInt(board.StartPuzzleAs("Ana"), ChessBoard.InputAccepted, "puzzle start: accepted");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleInGame, "puzzle start: in game");
+        CheckInt(board.lastChange, ChessBoard.ChangeStarted, "puzzle start: told as ChangeStarted");
+        Check(board.IsPuzzleSession(), "puzzle start: a puzzle session", "IsPuzzleSession false");
+        CheckString(board.gameId, "", "puzzle start: no game ID");
+        Check(!board.HasClock() && !board.IsClockRunning(), "puzzle start: no clock", "a clock");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleLoading, "puzzle start: loading");
+        CheckString(board.puzzleId, "", "puzzle start: no puzzle yet");
+        CheckInt(board.PuzzleColor(), ChessRules.NoColor, "puzzle start: no colour yet");
+        Check(!board.ViewTurned(), "puzzle start: not turned", "turned");
+        CheckString(Fen(), ChessFen.StartFen, "puzzle start: starting position shown");
+        CheckInt(board.StartPuzzleAs("Ana"), ChessBoard.InputRejected, "puzzle start: not twice");
+        CheckInt(board.JoinAs(ChessRules.Black, "Bob"), ChessBoard.InputRejected, "puzzle start: no join in a session");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.E4), ChessBoard.InputRejected,
+            "puzzle start: no moves while loading");
+    }
+
+    void TestPuzzleLoad() {
+        int[] solution = PuzzleSolution(MateInTwoFen, MateInTwoUci);
+        CheckInt(solution.Length, 4, "puzzle load: the test puzzle converts");
+        PuzzleSession(ChessRules.White);
+        CheckInt(board.LoadPuzzleAs("Bob", "test", MateInTwoFen, solution, 1500, "", ""), ChessBoard.InputRejected,
+            "puzzle load: bystander refused");
+        CheckInt(board.LoadPuzzleAs("Ana", "", MateInTwoFen, solution, 1500, "", ""), ChessBoard.InputRejected,
+            "puzzle load: no id refused");
+        CheckInt(board.LoadPuzzleAs("Ana", "test", "not a fen", solution, 1500, "", ""), ChessBoard.InputRejected,
+            "puzzle load: bad FEN refused");
+        CheckInt(board.LoadPuzzleAs("Ana", "test", MateInTwoFen, new int[] { solution[0] }, 1500, "", ""),
+            ChessBoard.InputRejected, "puzzle load: one move refused");
+        CheckInt(board.LoadPuzzleAs("Ana", "test", MateInTwoFen, new int[] { solution[0], solution[0] }, 1500, "",
+            ""), ChessBoard.InputRejected, "puzzle load: an illegal move refused");
+        CheckInt(board.LoadPuzzleAs("Ana", "test", MateInTwoFen, null, 1500, "", ""), ChessBoard.InputRejected,
+            "puzzle load: no solution refused");
+        CheckString(Fen(), ChessFen.StartFen, "puzzle load: refusals change nothing");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleLoading, "puzzle load: refusals leave it loading");
+
+        CheckInt(board.LoadPuzzleAs("Ana", "abc12", MateInTwoFen, solution, 1612, "mate mateIn2", ""),
+            ChessBoard.InputAccepted, "puzzle load: accepted");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzle, "puzzle load: told as ChangePuzzle");
+        CheckString(board.startFen, MateInTwoFen, "puzzle load: FEN as the starting position");
+        CheckString(Fen(), MateInTwoFen, "puzzle load: position");
+        CheckInt(board.moveCount, 0, "puzzle load: no moves");
+        CheckString(board.puzzleId, "abc12", "puzzle load: id");
+        CheckString(board.puzzleDate, "", "puzzle load: no date (rated)");
+        CheckInt(board.puzzleRating, 1612, "puzzle load: rating");
+        CheckString(board.puzzleThemes, "mate mateIn2", "puzzle load: themes");
+        CheckInt(board.puzzleSolution.Length, 4, "puzzle load: solution kept");
+        Check(board.puzzleSolution != solution, "puzzle load: solution copied", "the caller's array kept");
+        CheckInt(board.puzzleProgress, 0, "puzzle load: no progress");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleOpponent, "puzzle load: the opponent's move due");
+        CheckInt(board.PuzzleColor(), ChessRules.White, "puzzle load: solved as White");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultNone, "puzzle load: no result");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4), ChessBoard.InputRejected,
+            "puzzle load: no move before the opponent's");
+        Check(!board.puzzleFailed, "puzzle load: that's no failure", "failed");
+        int[] targets = new int[ChessMoves.MaxMoves];
+        CheckInt(board.LegalMovesFrom(ChessRules.H8, targets), 0, "puzzle load: no legal targets on the opponent's turn");
+
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, "puzzle load: opponent's move played");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzleMove, "puzzle load: told as ChangePuzzleMove");
+        CheckInt(board.moveCount, 1, "puzzle load: one move");
+        CheckInt(board.board[ChessRules.G8], ChessRules.BlackKing, "puzzle load: ...Kg8");
+        CheckInt(board.puzzleProgress, 1, "puzzle load: progress 1");
+        CheckInt(board.puzzleState, ChessBoard.PuzzlePlaying, "puzzle load: the player's turn");
+        CheckInt(board.PuzzleColor(), ChessRules.White, "puzzle load: still White after a move");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputRejected, "puzzle load: no reply on the player's turn");
+        Check(board.LegalMovesFrom(ChessRules.E2, targets) > 0, "puzzle load: legal targets on the player's turn",
+            "none");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleInGame, "puzzle load: still in game");
+
+        // A puzzle under way is replaced by the next one loaded.
+        CheckInt(board.LoadPuzzleAs("Ana", "other", BlackPuzzleFen, PuzzleSolution(BlackPuzzleFen, BlackPuzzleUci),
+            1519, "", ""), ChessBoard.InputAccepted, "puzzle load: replaces one under way");
+        CheckInt(board.moveCount, 0, "puzzle load: replaced, no moves");
+        CheckInt(board.PuzzleColor(), ChessRules.Black, "puzzle load: replaced, solved as Black");
+    }
+
+    void TestPuzzleSolving() {
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        CheckInt(board.PieceDroppedAs("Bob", ChessRules.E2, ChessRules.C4), ChessBoard.InputRejected,
+            "puzzle solve: a bystander can't move");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4), ChessBoard.InputAccepted,
+            "puzzle solve: Bc4+ accepted");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzleMove, "puzzle solve: told as ChangePuzzleMove");
+        CheckInt(board.puzzleProgress, 2, "puzzle solve: progress 2");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleOpponent, "puzzle solve: the reply due");
+        CheckString(board.notation[1], "Bc4+", "puzzle solve: SAN recorded");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8), ChessBoard.InputRejected,
+            "puzzle solve: no move before the reply");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, "puzzle solve: ...Kh8");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8), ChessBoard.InputAccepted,
+            "puzzle solve: Rb8# accepted");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle solve: solved");
+        CheckInt(board.puzzleProgress, 4, "puzzle solve: progress 4");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultWin, "puzzle solve: a win");
+        Check(!board.puzzleFailed, "puzzle solve: not failed", "failed");
+        CheckInt(board.moveCount, 4, "puzzle solve: four moves");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleInGame, "puzzle solve: the session goes on");
+        CheckInt(board.ending, ChessGame.EndingNone, "puzzle solve: no game ending");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.C1, ChessRules.C2), ChessBoard.InputRejected,
+            "puzzle solve: no move once solved");
+        Check(!board.CanPuzzleHintAs("Ana") && !board.CanPuzzleShowMoveAs("Ana"),
+            "puzzle solve: no hint or shown move once solved", "one is offered");
+        Check(board.CanPuzzleSkipAs("Ana"), "puzzle solve: Next Puzzle offered", "CanPuzzleSkipAs false");
+
+        // The same, finished with the other rook's mate.
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4);
+        board._PlayPuzzleReply();
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.D1, ChessRules.D8), ChessBoard.InputAccepted,
+            "puzzle solve: the alternative mate Rd8# accepted");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle solve: alternative mate solves");
+        CheckInt(board.puzzleProgress, 4, "puzzle solve: alternative mate, progress to the end");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultWin, "puzzle solve: alternative mate a win");
+        CheckInt(board.board[ChessRules.D8], ChessRules.WhiteRook, "puzzle solve: rook on d8");
+        Check(board.IsInCheck(), "puzzle solve: Black in check", "no check");
+
+        // A daily puzzle is never rated.
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "2026-12-07");
+        CheckString(board.puzzleDate, "2026-12-07", "puzzle solve: daily date");
+        board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4);
+        board._PlayPuzzleReply();
+        board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8);
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle solve: daily solved");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultUnrated, "puzzle solve: daily unrated");
+    }
+
+    void TestPuzzleWrongMove() {
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        string before = Fen();
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.E8), ChessBoard.InputRejected,
+            "puzzle wrong: an illegal drop rejected");
+        Check(!board.puzzleFailed, "puzzle wrong: an illegal drop isn't a failure", "failed");
+        CheckInt(board.lastChange, ChessBoard.ChangeRejected, "puzzle wrong: illegal drop told as ChangeRejected");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8), ChessBoard.InputRejected,
+            "puzzle wrong: Rb8+ (legal, wrong) rejected");
+        Check(board.puzzleFailed, "puzzle wrong: failed", "not failed");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultLoss, "puzzle wrong: a loss");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzleResult, "puzzle wrong: told as ChangePuzzleResult");
+        CheckInt(board.lastSentChange, ChessBoard.ChangePuzzleResult, "puzzle wrong: sent");
+        CheckInt(board.moveCount, 1, "puzzle wrong: nothing played");
+        CheckString(Fen(), before, "puzzle wrong: position unchanged");
+        CheckInt(board.puzzleState, ChessBoard.PuzzlePlaying, "puzzle wrong: still the player's turn");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.D1, ChessRules.D8), ChessBoard.InputRejected,
+            "puzzle wrong: a second wrong move rejected");
+        CheckInt(board.lastChange, ChessBoard.ChangeRejected, "puzzle wrong: second told as a plain rejection");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4), ChessBoard.InputAccepted,
+            "puzzle wrong: the right move still accepted");
+        board._PlayPuzzleReply();
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8), ChessBoard.InputAccepted,
+            "puzzle wrong: finished");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle wrong: solved after failing");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultLoss, "puzzle wrong: the loss stays");
+        Check(board.puzzleFailed, "puzzle wrong: still failed", "not failed");
+    }
+
+    void TestPuzzlePromotion() {
+        CheckInt(PuzzleSolution(PromotionPuzzleFen, PromotionPuzzleUci).Length, 4,
+            "puzzle promotion: the puzzle converts");
+        PuzzleAtFirstMove(ChessRules.White, PromotionPuzzleFen, PromotionPuzzleUci, "");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.H7, ChessRules.H8), ChessBoard.InputPromotionNeeded,
+            "puzzle promotion: h8 needs a choice");
+        CheckInt(board.PromotionChosenAs("Ana", ChessRules.H7, ChessRules.H8, ChessRules.Knight),
+            ChessBoard.InputRejected, "puzzle promotion: a knight is wrong");
+        Check(board.puzzleFailed, "puzzle promotion: the knight failed it", "not failed");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultLoss, "puzzle promotion: the knight a loss");
+        CheckInt(board.board[ChessRules.H7], ChessRules.WhitePawn, "puzzle promotion: pawn back on h7");
+        CheckInt(board.PromotionChosenAs("Ana", ChessRules.H7, ChessRules.H8, ChessRules.Queen),
+            ChessBoard.InputAccepted, "puzzle promotion: the queen accepted");
+        CheckInt(board.board[ChessRules.H8], ChessRules.WhiteQueen, "puzzle promotion: queen on h8");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleOpponent, "puzzle promotion: the reply due");
+        board._PlayPuzzleReply();
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.C1, ChessRules.B1), ChessBoard.InputAccepted,
+            "puzzle promotion: Kb1 accepted");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle promotion: solved");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultLoss, "puzzle promotion: a loss (the knight first)");
+
+        // A promotion that mates with another piece than the solution's counts as a mate.
+        CheckInt(PuzzleSolution(MatingPromotionFen, MatingPromotionUci).Length, 4,
+            "puzzle promotion: the mating puzzle converts");
+        PuzzleAtFirstMove(ChessRules.White, MatingPromotionFen, MatingPromotionUci, "");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.G3, ChessRules.G8), ChessBoard.InputAccepted,
+            "puzzle promotion: Qg8+ accepted");
+        board._PlayPuzzleReply();
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.H7, ChessRules.G8), ChessBoard.InputPromotionNeeded,
+            "puzzle promotion: hxg8 needs a choice");
+        CheckInt(board.PromotionChosenAs("Ana", ChessRules.H7, ChessRules.G8, ChessRules.Knight),
+            ChessBoard.InputAccepted, "puzzle promotion: hxg8=N# accepted as a mate");
+        CheckInt(board.board[ChessRules.G8], ChessRules.WhiteKnight, "puzzle promotion: knight on g8");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle promotion: the knight's mate solves");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultWin, "puzzle promotion: the knight's mate a win");
+    }
+
+    void TestPuzzleHintAndShow() {
+        int[] solution = PuzzleSolution(MateInTwoFen, MateInTwoUci);
+        PuzzleSession(ChessRules.White);
+        board.LoadPuzzleAs("Ana", "test", MateInTwoFen, solution, 1500, "", "");
+        Check(!board.CanPuzzleHintAs("Ana") && !board.CanPuzzleShowMoveAs("Ana"),
+            "puzzle hint: none before the player's turn", "offered");
+        CheckInt(board.PuzzleHintAs("Ana"), ChessBoard.InputRejected, "puzzle hint: refused on the opponent's turn");
+        board._PlayPuzzleReply();
+        CheckInt(board.PuzzleHintSquare(), ChessRules.NoSquare, "puzzle hint: none shown yet");
+        Check(board.CanPuzzleHintAs("Ana"), "puzzle hint: offered", "CanPuzzleHintAs false");
+        CheckInt(board.PuzzleHintAs("Bob"), ChessBoard.InputRejected, "puzzle hint: bystander refused");
+        CheckInt(board.PuzzleHintAs("Ana"), ChessBoard.InputAccepted, "puzzle hint: accepted");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzle, "puzzle hint: told as ChangePuzzle");
+        CheckInt(board.PuzzleHintSquare(), ChessRules.E2, "puzzle hint: the bishop on e2");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultUnrated, "puzzle hint: unrated");
+        Check(!board.CanPuzzleHintAs("Ana"), "puzzle hint: not twice for one move", "CanPuzzleHintAs true");
+        CheckInt(board.PuzzleShownMove(), 0, "puzzle show: nothing shown yet");
+        CheckInt(board.PuzzleShowMoveAs("Bob"), ChessBoard.InputRejected, "puzzle show: bystander refused");
+        CheckInt(board.PuzzleShowMoveAs("Ana"), ChessBoard.InputAccepted, "puzzle show: accepted");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzle, "puzzle show: told as ChangePuzzle");
+        CheckInt(board.PuzzleShownMove(), solution[1], "puzzle show: Bc4 shown");
+        CheckInt(board.moveCount, 1, "puzzle show: nothing played yet");
+        CheckInt(board.PuzzleShowMoveAs("Ana"), ChessBoard.InputAccepted, "puzzle show: second press accepted");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzleMove, "puzzle show: second press plays the move");
+        CheckInt(board.moveCount, 2, "puzzle show: the move played");
+        CheckInt(board.moveHistory[1], solution[1], "puzzle show: Bc4 played");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleOpponent, "puzzle show: the reply due");
+        CheckInt(board.PuzzleHintSquare(), ChessRules.NoSquare, "puzzle show: the hint gone after the move");
+        CheckInt(board.PuzzleShownMove(), 0, "puzzle show: the shown move gone after the move");
+        board._PlayPuzzleReply();
+        Check(!board.puzzleHinted && !board.puzzleShown, "puzzle show: next move starts without them",
+            "a flag still set");
+        board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8);
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, "puzzle show: solved");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultUnrated, "puzzle show: solved after a hint, unrated");
+
+        // A result recorded before the hint stays.
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8);
+        board.PuzzleHintAs("Ana");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultLoss, "puzzle hint: a loss before the hint stays");
+
+        // Show Next Move alone makes it unrated too, and a wrong move after it fails it without a loss.
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        board.PuzzleShowMoveAs("Ana");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultUnrated, "puzzle show: unrated");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8), ChessBoard.InputRejected,
+            "puzzle show: a wrong move still rejected");
+        Check(board.puzzleFailed, "puzzle show: failed", "not failed");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultUnrated, "puzzle show: still unrated");
+    }
+
+    void TestPuzzleSkip() {
+        PuzzleSession(ChessRules.White);
+        Check(!board.CanPuzzleSkipAs("Ana"), "puzzle skip: nothing to skip while loading", "CanPuzzleSkipAs true");
+        board.LoadPuzzleAs("Ana", "test", MateInTwoFen, PuzzleSolution(MateInTwoFen, MateInTwoUci), 1500, "", "");
+        CheckInt(board.PuzzleSkipAs("Ana"), ChessBoard.InputAccepted, "puzzle skip: on the opponent's turn");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputRejected, "puzzle skip: the opponent's move not played");
+
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        string before = Fen();
+        CheckInt(board.PuzzleSkipAs("Bob"), ChessBoard.InputRejected, "puzzle skip: bystander refused");
+        CheckInt(board.PuzzleSkipAs("Ana"), ChessBoard.InputAccepted, "puzzle skip: accepted");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzle, "puzzle skip: told as ChangePuzzle");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleLoading, "puzzle skip: loading the next");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultNone, "puzzle skip: records nothing");
+        Check(!board.puzzleFailed, "puzzle skip: not failed", "failed");
+        CheckString(board.puzzleId, "test", "puzzle skip: the puzzle kept while loading");
+        CheckString(Fen(), before, "puzzle skip: its position still shown");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4), ChessBoard.InputRejected,
+            "puzzle skip: no move while loading");
+        CheckInt(board.PuzzleSkipAs("Ana"), ChessBoard.InputRejected, "puzzle skip: not while loading");
+    }
+
+    void TestPuzzleViewTurned() {
+        Check(!board.ViewTurned(), "view turned: not outside a session (cleared board)", "turned");
+        board._ClearState();
+        board.JoinAs(ChessRules.Black, "Ana");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        Check(!board.ViewTurned(), "view turned: not in the lobby", "turned");
+        CheckInt(board.PuzzleColor(), ChessRules.NoColor, "view turned: no colour in the lobby");
+
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        Check(!board.ViewTurned(), "view turned: White seat solving as White, not turned", "turned");
+        PuzzleAtFirstMove(ChessRules.Black, MateInTwoFen, MateInTwoUci, "");
+        Check(board.ViewTurned(), "view turned: Black seat solving as White, turned", "not turned");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4), ChessBoard.InputAccepted,
+            "view turned: Black's seat moves White's pieces");
+        Check(board.ViewTurned(), "view turned: still turned after a move", "not turned");
+        PuzzleAtFirstMove(ChessRules.Black, BlackPuzzleFen, BlackPuzzleUci, "");
+        CheckInt(board.PuzzleColor(), ChessRules.Black, "view turned: the Black puzzle solved as Black");
+        Check(!board.ViewTurned(), "view turned: Black seat solving as Black, not turned", "turned");
+        PuzzleAtFirstMove(ChessRules.White, BlackPuzzleFen, BlackPuzzleUci, "");
+        Check(board.ViewTurned(), "view turned: White seat solving as Black, turned", "not turned");
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.E3, ChessRules.F4), ChessBoard.InputAccepted,
+            "view turned: White's seat moves Black's pieces");
+        board.PuzzleSkipAs("Ana");
+        Check(board.ViewTurned(), "view turned: kept while the next loads", "not turned");
+        board._ClearState();
+        Check(!board.ViewTurned(), "view turned: not after a reset", "turned");
+    }
+
+    void TestPuzzleNoGame() {
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        Check(!board.CanEnterReplayAs("Ana", false), "puzzle no game: no replay", "CanEnterReplayAs true");
+        CheckInt(board.EnterReplayAs("Ana", false), ChessBoard.InputRejected, "puzzle no game: replay refused");
+        Check(!board.CanResignAs(ChessRules.White, "Ana"), "puzzle no game: no resign", "CanResignAs true");
+        CheckInt(board.ResignAs(ChessRules.White, "Ana"), ChessBoard.InputRejected, "puzzle no game: resign refused");
+        Check(!board.CanOfferDrawAs(ChessRules.White, "Ana"), "puzzle no game: no draw offer", "CanOfferDrawAs true");
+        Check(!board.CanClaimDrawAs("Ana"), "puzzle no game: no draw claim", "CanClaimDrawAs true");
+        Check(!board.CanContinueAs("Ana"), "puzzle no game: no continuing", "CanContinueAs true");
+        int[] solution = board.puzzleSolution;
+        CheckInt(board._PlayMove(solution[1]), ChessBoard.InputRejected, "puzzle no game: _PlayMove refused");
+
+        // Leave and Reset as in the lobby.
+        Check(board.CanLeaveSeatAs(ChessRules.White, "Ana"), "puzzle no game: the player may leave",
+            "CanLeaveSeatAs false");
+        Check(!board.CanLeaveSeatAs(ChessRules.Black, "Ana"), "puzzle no game: not the empty seat",
+            "CanLeaveSeatAs true");
+        CheckInt(board.LeaveSeatAs(ChessRules.White, "Ana"), ChessBoard.InputAccepted, "puzzle no game: left");
+        CheckInt(board.lastChange, ChessBoard.ChangeLeft, "puzzle no game: told as ChangeLeft");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleReset, "puzzle no game: left, the board reset");
+        CheckInt(board.mode, ChessGame.ModeStandard, "puzzle no game: left, Standard again");
+        CheckString(board.puzzleId, "", "puzzle no game: left, no puzzle");
+
+        PuzzleAtFirstMove(ChessRules.Black, MateInTwoFen, MateInTwoUci, "");
+        board.PieceDroppedAs("Ana", ChessRules.E2, ChessRules.C4);
+        CheckInt(board.ResetBoardAs("Bob", false), ChessBoard.InputRejected, "puzzle no game: bystander can't reset");
+        CheckInt(board.ResetBoardAs("Ana", false), ChessBoard.InputAccepted, "puzzle no game: reset by the player");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleReset, "puzzle no game: reset");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleLoading, "puzzle no game: reset clears the puzzle state");
+        CheckInt(board.puzzleSolution.Length, 0, "puzzle no game: reset clears the solution");
+        Check(!board.puzzleFailed && board.puzzleResult == ChessBoard.PuzzleResultNone,
+            "puzzle no game: reset clears the result", "kept");
     }
 }
