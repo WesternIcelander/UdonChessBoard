@@ -551,6 +551,7 @@ GameObject:
   - component: {fileID: 749423910130985992}
   - component: {fileID: 1529410244490920057}
   - component: {fileID: 1985805789220895309}
+  - component: {fileID: 1159214303145994804}
   m_Layer: 0
   m_Name: Puzzle Controls
   m_TagString: Untagged
@@ -705,6 +706,27 @@ MonoBehaviour:
   m_FillOrigin: 0
   m_UseSpriteMesh: 0
   m_PixelsPerUnitMultiplier: 1
+--- !u!65 &1159214303145994804
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3833805927203535233}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 1
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Size: {x: 320, y: 220, z: 1}
+  m_Center: {x: 0, y: 0, z: 0}
 --- !u!1 &4267226366799857617
 GameObject:
   m_ObjectHideFlags: 0
@@ -835,7 +857,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleHint
+          m_StringArgument: _PressPuzzleHint
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &4673088636756781390
@@ -1102,7 +1124,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleRatingMinus100
+          m_StringArgument: _PressPuzzleRatingMinus100
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &5299238102608723455
@@ -1235,7 +1257,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleRatingReset
+          m_StringArgument: _PressPuzzleReset
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &5366077667167492171
@@ -2038,7 +2060,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleRatingMinus10
+          m_StringArgument: _PressPuzzleRatingMinus10
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &6364745428681302816
@@ -2439,7 +2461,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleStepSolution
+          m_StringArgument: _PressPuzzleShowMove
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &7279563425849927782
@@ -2706,7 +2728,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleMode
+          m_StringArgument: _PressPuzzleMode
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &7614964940235981017
@@ -2839,7 +2861,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleRatingPlus10
+          m_StringArgument: _PressPuzzleRatingPlus10
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &7988851504685748403
@@ -2972,7 +2994,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleNext
+          m_StringArgument: _PressPuzzleNext
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &8128426265333819172
@@ -3105,7 +3127,7 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleCalendar
+          m_StringArgument: _PressPuzzleCalendar
           m_BoolArgument: 0
         m_CallState: 2
 --- !u!1 &8306306717329240194
@@ -3372,6 +3394,6 @@ MonoBehaviour:
           m_ObjectArgumentAssemblyTypeName: 
           m_IntArgument: 0
           m_FloatArgument: 0
-          m_StringArgument: _PuzzleRatingPlus100
+          m_StringArgument: _PressPuzzleRatingPlus100
           m_BoolArgument: 0
         m_CallState: 2
