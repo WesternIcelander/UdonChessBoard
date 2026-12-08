@@ -969,7 +969,7 @@ public class ArchiveTest : ChessTest {
         CheckInt(loaded, ChessBoard.InputAccepted, "personal load: P1 loaded at once");
         CheckInt(board.lifecycle, ChessBoard.LifecycleLoaded, "personal load: the loaded state");
         Check(!arbiter.HasSelection(), "personal load: the pick cleared", "still " + arbiter.selectedGameId);
-        string direct = LoadedText();
+        string directTenths = LoadedText(100);
         CheckInt(board.ending, ChessGame.EndingResignation, "personal load: the logged ending kept");
         board._ClearState();
 
@@ -989,7 +989,9 @@ public class ArchiveTest : ChessTest {
         board.importer._ImportFor(float.MaxValue);
         board._ImportFinished();
         CheckInt(board.lifecycle, ChessBoard.LifecycleLoaded, "personal import: loaded");
-        CheckString(LoadedText(), direct, "personal import: the same moves, clocks, players and ending");
+        // The PGN keeps the clocks in tenths (ChessPgn.ClockText), and on a VRChat client a few milliseconds pass
+        // between the moves (16.16), so the import gives the direct load's clocks cut to tenths.
+        CheckString(LoadedText(), directTenths, "personal import: the same moves, clocks, players and ending");
         CheckInt(board.ending, ChessGame.EndingResignation, "personal import: the Ending tag's ending");
         board._ClearState();
         if (hasUI) ui._UpdateButtons();
@@ -1253,9 +1255,18 @@ public class ArchiveTest : ChessTest {
 
     // The loaded game on the board: its moves, clocks, players, result and ending, as one text.
     string LoadedText() {
+        return LoadedText(1);
+    }
+
+    // As LoadedText, each known clock cut down to a whole number of unit milliseconds (100: tenths, as PGN keeps them).
+    string LoadedText(int unit) {
         string text = board.replaySourceWhite + "|" + board.replaySourceBlack + "|" + board.replaySourceResult + "|"
             + board.ending + "|" + board.winner + "|" + board.gameId + "|" + board.moveCount + ":";
-        for (int i = 0; i < board.moveCount; i++) text += " " + board.moveHistory[i] + "/" + board.clockHistory[i];
+        for (int i = 0; i < board.moveCount; i++) {
+            int clock = board.clockHistory[i];
+            if (clock > 0) clock = clock / unit * unit;
+            text += " " + board.moveHistory[i] + "/" + clock;
+        }
         return text;
     }
 

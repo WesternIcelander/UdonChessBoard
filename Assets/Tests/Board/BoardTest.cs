@@ -3498,8 +3498,11 @@ public class BoardTest : ChessTest {
         Check(!board.CanContinueAs("Ana"), "continue, two players: not for white", "allowed");
         Check(!board.CanContinueAs("Bob"), "continue, two players: not for black", "allowed");
         CheckInt(board.ContinueGameAs("Ana"), ChessBoard.InputRejected, "continue, two players: refused");
+        // A takeback needs the game running, which reads the real server time: the turn starts now, not at the
+        // made-up 1002 (on VRChat clients the server time is far past it, so White's 60 s would have run out; 16.16).
+        board.turnStart = board._ServerTime();
         Check(board.CanRequestTakebackAs(ChessRules.White, "Ana"), "continue, two players: a takeback instead",
-            "refused");
+            "refused (flagged colour " + board.FlaggedColor() + ")");
 
         board._ClearState();
     }
