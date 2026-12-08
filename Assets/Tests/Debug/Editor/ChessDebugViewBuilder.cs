@@ -44,11 +44,15 @@ public static class ChessDebugViewBuilder {
         { "Check archive", "CheckArchive" }, { "Add 10 games", "AddTenGames" },
         { "Preferred set", "CyclePreferredSet" }, { "Override sets", "CycleSetOverride" },
         { "Fill my games", "FillMyGames" },
+        { "Puzzle mode", "TogglePuzzleMode" }, { "Start puzzles", "StartPuzzleSession" },
+        { "Load puzzle", "LoadTestPuzzle" }, { "Right move", "PuzzleRightMove" }, { "Wrong move", "PuzzleWrongMove" },
+        { "Hint", "PuzzleHint" }, { "Show next move", "PuzzleShowMove" }, { "Skip puzzle", "PuzzleSkip" },
+        { "Rated / daily", "TogglePuzzleDaily" }, { "Rating +7", "BumpPuzzleRating" },
     };
     const int ButtonColumns = 7;
 
     const float CanvasWidth = 1600;
-    const float CanvasHeight = 1140;
+    const float CanvasHeight = 1340;
     const float Margin = 20;
     const float SquareSize = 60;
     const float ButtonHeight = 56;

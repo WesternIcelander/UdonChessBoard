@@ -221,6 +221,12 @@ namespace SiggiChessBoard {
         [NonSerialized] public bool puzzleHinted;
         [NonSerialized] public bool puzzleShown;
         [NonSerialized] public int puzzleResult = PuzzleResultNone;
+        // For display at the player's end (step 16.7, set by the UI on the player's client): whether the session plays
+        // daily puzzles rather than rated ones, the player's puzzle rating, and its change from the current puzzle (0
+        // until its result is applied). The rating isn't the board's: these only show it to everyone.
+        [NonSerialized] public bool puzzleDaily;
+        [NonSerialized] public int puzzlePlayerRating;
+        [NonSerialized] public int puzzleRatingChange;
 
         // The time control a reset board starts with, in seconds: 10+0.
         public const int DefaultBaseTime = 600;
@@ -288,7 +294,18 @@ namespace SiggiChessBoard {
         // gameNumbers, then the state array.
         public const int SyncGameNumbers = 26;
         public const int SyncState = SyncGameNumbers + ChessArbiter.NumberCount;
-        public const int SyncLength = SyncState + ChessPosition.StateLength;
+        // The puzzle's ints and bools (step 16.7), after the state array.
+        public const int SyncPuzzleRating = SyncState + ChessPosition.StateLength;
+        public const int SyncPuzzleProgress = SyncPuzzleRating + 1;
+        public const int SyncPuzzleState = SyncPuzzleRating + 2;
+        public const int SyncPuzzleFailed = SyncPuzzleRating + 3;
+        public const int SyncPuzzleHinted = SyncPuzzleRating + 4;
+        public const int SyncPuzzleShown = SyncPuzzleRating + 5;
+        public const int SyncPuzzleResult = SyncPuzzleRating + 6;
+        public const int SyncPuzzleDaily = SyncPuzzleRating + 7;
+        public const int SyncPuzzlePlayerRating = SyncPuzzleRating + 8;
+        public const int SyncPuzzleRatingChange = SyncPuzzleRating + 9;
+        public const int SyncLength = SyncPuzzleRating + 10;
 
         [UdonSynced] [NonSerialized] public byte[] syncedBoard = new byte[64];
         [UdonSynced] [NonSerialized] public byte[] syncedReplayBoard = new byte[64];
@@ -311,6 +328,10 @@ namespace SiggiChessBoard {
         [UdonSynced] [NonSerialized] public string syncedLoadedBy = "";
         [UdonSynced] [NonSerialized] public string syncedGameEvent = "";
         [UdonSynced] [NonSerialized] public string syncedGameSite = "";
+        [UdonSynced] [NonSerialized] public int[] syncedPuzzleSolution = new int[0];
+        [UdonSynced] [NonSerialized] public string syncedPuzzleId = "";
+        [UdonSynced] [NonSerialized] public string syncedPuzzleDate = "";
+        [UdonSynced] [NonSerialized] public string syncedPuzzleThemes = "";
 
         // ---- Local, not synced ----
 
@@ -456,18 +477,40 @@ namespace SiggiChessBoard {
         public bool _MayOwn(VRCPlayerApi who) {
             if (!Utilities.IsValid(who)) return false;
             bool organizer = Utilities.IsValid(arbiter) && arbiter.IsOrganizer(who);
-            return _MayOwnAs(who.displayName, organizer, _BothPlayersPresent(), _ServerTime());
+            return _MayOwnAs(who.displayName, organizer, _PlayersPresent(), _ServerTime());
         }
 
         // Whether name may own the board at server time now: an organizer, a seated player, anyone while a seat is
         // empty or its player isn't in the instance (playersPresent false), and anyone once the board is idle enough
-        // to reset. While the board is locked to its loader (step 13.2) only the loader and organizers may, and anyone
+        // to reset. A puzzle table (step 16.7) holds one player, so its empty seat lets nobody in: as in a game with
+        // both seats taken, only that player, organizers, and anyone once the player has left or the board is idle
+        // enough. While the board is locked to its loader (step 13.2) only the loader and organizers may, and anyone
         // once it's idle enough to reset, whether or not the loader is still in the instance.
         public bool _MayOwnAs(string name, bool organizer, bool playersPresent, double now) {
             if (IsLockedToLoader()) return organizer || IsLoader(name) || _IsIdleForResetAt(now);
             if (organizer || IsPlayer(name) || !playersPresent) return true;
-            if (whitePlayer.Length == 0 || blackPlayer.Length == 0) return true;
+            if ((whitePlayer.Length == 0 || blackPlayer.Length == 0) && !IsPuzzleTable()) return true;
             return _IsIdleForResetAt(now);
+        }
+
+        // Whether the board's players are in the instance: both seats' (_BothPlayersPresent), or at a puzzle table
+        // (IsPuzzleTable) its one player's.
+        public bool _PlayersPresent() {
+            if (!IsPuzzleTable()) return _BothPlayersPresent();
+            return IsNamePresent(whitePlayer.Length != 0 ? whitePlayer : blackPlayer, -1);
+        }
+
+        // Whether a player in the instance has this display name (not empty), leaving out the player whose id is
+        // ignoredId (one leaving now, still listed during OnPlayerLeft).
+        bool IsNamePresent(string name, int ignoredId) {
+            if (name == null || name.Length == 0) return false;
+            VRCPlayerApi[] players = new VRCPlayerApi[VRCPlayerApi.GetPlayerCount()];
+            VRCPlayerApi.GetPlayers(players);
+            for (int i = 0; i < players.Length; i++) {
+                if (!Utilities.IsValid(players[i]) || players[i].playerId == ignoredId) continue;
+                if (players[i].displayName == name) return true;
+            }
+            return false;
         }
 
         // Whether both seats are filled by players in the instance (by display name; one player may hold both).
@@ -649,7 +692,20 @@ namespace SiggiChessBoard {
             ints[SyncBlackPieceSet] = blackPieceSet;
             Array.Copy(gameNumbers, 0, ints, SyncGameNumbers, ChessArbiter.NumberCount);
             Array.Copy(state, 0, ints, SyncState, ChessPosition.StateLength);
+            ints[SyncPuzzleRating] = puzzleRating;
+            ints[SyncPuzzleProgress] = puzzleProgress;
+            ints[SyncPuzzleState] = puzzleState;
+            ints[SyncPuzzleFailed] = puzzleFailed ? 1 : 0;
+            ints[SyncPuzzleHinted] = puzzleHinted ? 1 : 0;
+            ints[SyncPuzzleShown] = puzzleShown ? 1 : 0;
+            ints[SyncPuzzleResult] = puzzleResult;
+            ints[SyncPuzzleDaily] = puzzleDaily ? 1 : 0;
+            ints[SyncPuzzlePlayerRating] = puzzlePlayerRating;
+            ints[SyncPuzzleRatingChange] = puzzleRatingChange;
             syncedInts = ints;
+            int[] solution = new int[puzzleSolution.Length];
+            Array.Copy(puzzleSolution, solution, solution.Length);
+            syncedPuzzleSolution = solution;
 
             int[] moves = new int[moveCount];
             int[] clocks = new int[moveCount];
@@ -674,6 +730,9 @@ namespace SiggiChessBoard {
             syncedLoadedBy = NotNull(loadedBy);
             syncedGameEvent = NotNull(gameEvent);
             syncedGameSite = NotNull(gameSite);
+            syncedPuzzleId = NotNull(puzzleId);
+            syncedPuzzleDate = NotNull(puzzleDate);
+            syncedPuzzleThemes = NotNull(puzzleThemes);
         }
 
         static string NotNull(string text) {
@@ -719,7 +778,9 @@ namespace SiggiChessBoard {
             return syncedStartFen != null && syncedGameId != null && syncedContinuedFrom != null
                 && syncedReplaySourceWhite != null && syncedReplaySourceBlack != null
                 && syncedReplaySourceResult != null && syncedWhitePlayer != null && syncedBlackPlayer != null
-                && syncedLoadedBy != null && syncedGameEvent != null && syncedGameSite != null;
+                && syncedLoadedBy != null && syncedGameEvent != null && syncedGameSite != null
+                && syncedPuzzleSolution != null && syncedPuzzleId != null && syncedPuzzleDate != null
+                && syncedPuzzleThemes != null;
         }
 
         // Whether the update in the synced fields is this game played on untimed after its flag fell (step 12.9): its
@@ -808,6 +869,23 @@ namespace SiggiChessBoard {
             loadedBy = syncedLoadedBy;
             gameEvent = syncedGameEvent;
             gameSite = syncedGameSite;
+
+            puzzleId = syncedPuzzleId;
+            puzzleDate = syncedPuzzleDate;
+            puzzleThemes = syncedPuzzleThemes;
+            int[] solution = new int[syncedPuzzleSolution.Length];
+            Array.Copy(syncedPuzzleSolution, solution, solution.Length);
+            puzzleSolution = solution;
+            puzzleRating = ints[SyncPuzzleRating];
+            puzzleProgress = ints[SyncPuzzleProgress];
+            puzzleState = ints[SyncPuzzleState];
+            puzzleFailed = ints[SyncPuzzleFailed] != 0;
+            puzzleHinted = ints[SyncPuzzleHinted] != 0;
+            puzzleShown = ints[SyncPuzzleShown] != 0;
+            puzzleResult = ints[SyncPuzzleResult];
+            puzzleDaily = ints[SyncPuzzleDaily] != 0;
+            puzzlePlayerRating = ints[SyncPuzzlePlayerRating];
+            puzzleRatingChange = ints[SyncPuzzleRatingChange];
         }
 
         // ---- Getters for the view (docs/architecture.md) ----
@@ -941,6 +1019,8 @@ namespace SiggiChessBoard {
             lifecycle = LifecycleReset;
             mode = ChessGame.ModeStandard;
             ClearPuzzle();
+            puzzleDaily = false;
+            puzzlePlayerRating = 0;
 
             baseTime = DefaultBaseTime;
             increment = DefaultIncrement;
@@ -1571,6 +1651,11 @@ namespace SiggiChessBoard {
         void Update() {
             _FillNotationFrame();
             if (lifecycle == LifecycleReset || !Networking.IsOwner(gameObject)) return;
+            if (puzzleLeaveCheck) {
+                puzzleLeaveCheck = false;
+                if (_CheckPuzzlePlayerLeft(puzzleLeftId)) return;
+            }
+            CheckPuzzleReplyDue();
             double now = _ServerTime();
             if (lifecycle == LifecycleInGame) _CheckFlagFallAt(now);
             _CheckAutoResetAt(now);
@@ -3028,6 +3113,88 @@ namespace SiggiChessBoard {
             return mode == ChessGame.ModePuzzle && lifecycle == LifecycleInGame;
         }
 
+        // Whether the board is a puzzle table: Puzzle mode chosen in the lobby, or a session, with its one seat taken.
+        bool IsPuzzleTable() {
+            if (mode != ChessGame.ModePuzzle) return false;
+            if (lifecycle != LifecycleLobby && lifecycle != LifecycleInGame) return false;
+            return whitePlayer.Length != 0 || blackPlayer.Length != 0;
+        }
+
+        // ---- Puzzles over the network (step 16.7) ----
+        // The puzzle fields go out with the board's others (_PackState). The opponent's delayed moves are played by
+        // whoever owns the board when they're due: normally the player, who asked for them; a new owner finding one
+        // due with none on its way asks for it itself (CheckPuzzleReplyDue). A player leaving the instance resets a
+        // puzzle table, as a lobby whose last seat empties is reset: the owner after they've gone does it, once
+        // (OnPlayerLeft marks it, Update checks on the owner, since ownership can move only after the event).
+
+        // Set by OnPlayerLeft on every client, checked by the owner's next Update: the id of the player who left.
+        bool puzzleLeaveCheck;
+        int puzzleLeftId = -1;
+
+        public override void OnPlayerLeft(VRCPlayerApi player) {
+            puzzleLeaveCheck = true;
+            puzzleLeftId = Utilities.IsValid(player) ? player.playerId : -1;
+        }
+
+        // Resets a puzzle table whose player isn't in the instance (leaving out the player of leftId, who's leaving),
+        // told as ChangeLeft, as LeaveSeatAs resets a lobby. Returns whether it did. The owner calls it; public for
+        // tests.
+        public bool _CheckPuzzlePlayerLeft(int leftId) {
+            if (!IsPuzzleTable()) return false;
+            if (IsNamePresent(whitePlayer.Length != 0 ? whitePlayer : blackPlayer, leftId)) return false;
+            _ClearState();
+            NotifyChanged(ChangeLeft);
+            return true;
+        }
+
+        // On the owner: an opponent's move due (PuzzleOpponent) with no reply event on its way here (the board's
+        // ownership moved since the player asked) is asked for again.
+        void CheckPuzzleReplyDue() {
+            if (puzzleRepliesPending > 0 || !IsPuzzleSession() || puzzleState != PuzzleOpponent) return;
+            SchedulePuzzleReply(PuzzleReplyDelay);
+        }
+
+        public int SetPuzzleDaily(bool daily) {
+            return SetPuzzleDailyAs(ChessUtil._LocalName(""), daily);
+        }
+
+        public bool CanSetPuzzleDaily() {
+            return CanSetPuzzleDailyAs(ChessUtil._LocalName(""));
+        }
+
+        // Whether name may change the puzzle table's settings for display (SetPuzzleDailyAs, SetPuzzlePlayerRatingAs):
+        // the player of a puzzle table, in the lobby or the session.
+        public bool CanSetPuzzleDailyAs(string name) {
+            return IsPuzzleTable() && IsPlayer(name);
+        }
+
+        // The Puzzle Controls' Mode button (CanSetPuzzleDailyAs): daily puzzles or rated ones, kept for the session
+        // and cleared by a reset. The board only shows it; the UI asks for the puzzles. Setting what it already is
+        // changes nothing (accepted, nobody told). Told as ChangePuzzle.
+        public int SetPuzzleDailyAs(string name, bool daily) {
+            if (!CanSetPuzzleDailyAs(name)) return InputRejected;
+            if (puzzleDaily == daily) return InputAccepted;
+            puzzleDaily = daily;
+            NotifyChanged(ChangePuzzle);
+            return InputAccepted;
+        }
+
+        public int SetPuzzlePlayerRating(int rating, int change) {
+            return SetPuzzlePlayerRatingAs(ChessUtil._LocalName(""), rating, change);
+        }
+
+        // The player's puzzle rating as the UI shows it on their client, and its change from the current puzzle (0
+        // for none), so everyone sees them (CanSetPuzzleDailyAs). A new puzzle sets the change back to 0. Setting what
+        // they already are changes nothing (accepted, nobody told). Told as ChangePuzzle.
+        public int SetPuzzlePlayerRatingAs(string name, int rating, int change) {
+            if (!CanSetPuzzleDailyAs(name)) return InputRejected;
+            if (puzzlePlayerRating == rating && puzzleRatingChange == change) return InputAccepted;
+            puzzlePlayerRating = rating;
+            puzzleRatingChange = change;
+            NotifyChanged(ChangePuzzle);
+            return InputAccepted;
+        }
+
         // Puts the puzzle fields back to none (a reset, a new session).
         void ClearPuzzle() {
             puzzleId = "";
@@ -3041,6 +3208,7 @@ namespace SiggiChessBoard {
             puzzleHinted = false;
             puzzleShown = false;
             puzzleResult = PuzzleResultNone;
+            puzzleRatingChange = 0;
         }
 
         // The colour the player solves for (ChessRules.White or Black): the side to move after the opponent's first

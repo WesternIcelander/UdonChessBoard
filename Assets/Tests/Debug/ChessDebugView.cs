@@ -144,6 +144,7 @@ public class ChessDebugView : ChessBoardListener {
             + ", " + board.moveCount + " moves" + last + ", "
             + ChessFen.WriteFen(board.board, board.state, board.halfmoveClock, board.moveNumber) + result + clocks
             + ", game " + (board.gameId.Length > 0 ? board.gameId : "none")
+            + (board.mode == ChessGame.ModePuzzle ? ", " + PuzzleText() : "")
             + ", owner " + ChessUtil._OwnerName(board.gameObject, "nobody");
     }
 
@@ -928,6 +929,112 @@ public class ChessDebugView : ChessBoardListener {
         Report(label, done ? ChessBoard.InputAccepted : ChessBoard.InputRejected);
     }
 
+    // ---- Puzzles (16.7), test-only until the Puzzle Controls (16.12): the board's puzzle methods for the local
+    // player, with fixed puzzles so no download is needed, to see the puzzle's state reach every client. ----
+
+    // Lichess puzzles, cycled by Load puzzle: zICI2 (a promotion), ctYLN (solved as Black) and fAmK9 (a mating
+    // promotion), as in BoardTest.
+    string[] puzzleIds = { "zICI2", "ctYLN", "fAmK9" };
+    string[] puzzleFens = {
+        "3r4/p6P/8/2p5/2B1pk2/5p2/PPP3r1/2K2R2 b - - 0 53",
+        "1rb3k1/pp2Q2p/6p1/2pp2N1/2P1B3/4q1K1/P1P3PP/R6R w - - 3 20",
+        "2rq3k/1b3p1P/pp2p3/n7/Pr2PP2/1PbB2Q1/1P6/1K4RR b - - 3 29"
+    };
+    string[] puzzleUcis = { "d8d2 h7h8q d2c2 c1b1", "g3h4 e3f4 g2g4 f4g4", "b4b3 g3g8 d8g8 h7g8q" };
+    int nextPuzzle;
+
+    // Puzzle mode in the lobby, or back to Standard.
+    public void TogglePuzzleMode() {
+        int newMode = board.mode == ChessGame.ModePuzzle ? ChessGame.ModeStandard : ChessGame.ModePuzzle;
+        Report("Mode " + ModeName(newMode), board.SetMode(newMode));
+    }
+
+    public void StartPuzzleSession() {
+        Report("Start puzzles", board.StartPuzzle());
+    }
+
+    // The next fixed puzzle, rated (or daily, dated today, when the session is daily).
+    public void LoadTestPuzzle() {
+        int index = nextPuzzle;
+        nextPuzzle = (nextPuzzle + 1) % puzzleIds.Length;
+        int[] solution;
+        int color;
+        if (!ChessPuzzleData._ConvertMoves(puzzleFens[index], puzzleUcis[index], out solution, out color)) {
+            ReportDone("Load puzzle " + puzzleIds[index] + " (doesn't convert)", false);
+            return;
+        }
+        string date = board.puzzleDaily ? "2026-12-07" : "";
+        Report("Load puzzle " + puzzleIds[index], board.LoadPuzzle(puzzleIds[index], puzzleFens[index], solution, 1500,
+            "test", date));
+    }
+
+    // The solution's next move, as the player's drop.
+    public void PuzzleRightMove() {
+        if (board.puzzleProgress >= board.puzzleSolution.Length) {
+            ReportDone("Right move (none due)", false);
+            return;
+        }
+        PlayAsInput("Right move", board.puzzleSolution[board.puzzleProgress]);
+    }
+
+    // The first legal move that isn't the solution's next, as the player's drop: wrong (unless it mates too).
+    public void PuzzleWrongMove() {
+        int count = ChessMoves.GenerateLegalMoves(board.board, board.state, legalMoves, true);
+        int expected = board.puzzleProgress < board.puzzleSolution.Length
+            ? board.puzzleSolution[board.puzzleProgress] : 0;
+        for (int i = 0; i < count; i++) {
+            if (legalMoves[i] == expected) continue;
+            PlayAsInput("Wrong move", legalMoves[i]);
+            return;
+        }
+        ReportDone("Wrong move (none)", false);
+    }
+
+    public void PuzzleHint() {
+        Report("Hint", board.PuzzleHint());
+    }
+
+    public void PuzzleShowMove() {
+        Report("Show next move", board.PuzzleShowMove());
+    }
+
+    public void PuzzleSkip() {
+        Report("Skip puzzle", board.PuzzleSkip());
+    }
+
+    public void TogglePuzzleDaily() {
+        Report("Puzzles " + (board.puzzleDaily ? "rated" : "daily"), board.SetPuzzleDaily(!board.puzzleDaily));
+    }
+
+    // The displayed rating up by 7, its change +7.
+    public void BumpPuzzleRating() {
+        int rating = board.puzzlePlayerRating == 0 ? 1500 : board.puzzlePlayerRating;
+        Report("Rating +7", board.SetPuzzlePlayerRating(rating + 7, 7));
+    }
+
+    // The puzzle's state in one line (also in each change logged, while in Puzzle mode).
+    string PuzzleText() {
+        if (board.mode != ChessGame.ModePuzzle) return "-";
+        string[] states = { "loading", "opponent", "playing", "solved" };
+        string[] results = { "none", "win", "loss", "unrated" };
+        string state = board.puzzleState >= 0 && board.puzzleState < states.Length ? states[board.puzzleState]
+            : "?" + board.puzzleState;
+        string result = board.puzzleResult >= 0 && board.puzzleResult < results.Length ? results[board.puzzleResult]
+            : "?" + board.puzzleResult;
+        int hint = board.PuzzleHintSquare();
+        int shown = board.PuzzleShownMove();
+        return "puzzle " + (board.puzzleId.Length > 0 ? board.puzzleId : "none")
+            + (board.puzzleDate.Length > 0 ? " of " + board.puzzleDate : "") + " " + state + " "
+            + board.puzzleProgress + "/" + board.puzzleSolution.Length + (board.puzzleFailed ? " failed" : "")
+            + " result " + result + " as " + ColorName(board.PuzzleColor()) + (board.ViewTurned() ? " (turned)" : "")
+            + (hint != ChessRules.NoSquare ? " hint " + ChessRules.SquareName(hint) : "")
+            + (shown != 0 ? " shown " + ChessRules.SquareName((shown >> ChessRules.MoveFromShift)
+                & ChessRules.MoveSquareMask) + ChessRules.SquareName((shown >> ChessRules.MoveToShift)
+                & ChessRules.MoveSquareMask) : "")
+            + (board.puzzleDaily ? " daily" : " rated") + " rating " + board.puzzlePlayerRating + " ("
+            + board.puzzleRatingChange + ")";
+    }
+
     // ---- Piece sets (13.6), test-only: no UI of ours changes them for players ----
 
     // Cycles the local player's preferred set (the arbiter's preferredPieceSet) through none and each listed set; the
@@ -1293,6 +1400,7 @@ public class ChessDebugView : ChessBoardListener {
             text += "Arbiter: none\n";
         }
         text += "Claimable: " + EndingName(board.ClaimableDraw()) + "\n";
+        text += "Puzzle: " + PuzzleText() + "\n";
         text += "Import: " + ImportText() + "\n";
         text += "Archive: " + ArchiveText() + "\n";
         text += "Moves (" + board.moveCount + "): " + MovesText() + "\n";
@@ -1386,6 +1494,7 @@ public class ChessDebugView : ChessBoardListener {
     }
 
     static string ModeName(int mode) {
+        if (mode == ChessGame.ModePuzzle) return "Puzzle";
         return mode == ChessGame.ModeChess960 ? "Chess960" : "Standard";
     }
 
@@ -1443,6 +1552,9 @@ public class ChessDebugView : ChessBoardListener {
             case ChessBoard.ChangeActivity: return "activity";
             case ChessBoard.ChangeLeft: return "left";
             case ChessBoard.ChangePieceSet: return "piece set";
+            case ChessBoard.ChangePuzzle: return "puzzle";
+            case ChessBoard.ChangePuzzleMove: return "puzzle move";
+            case ChessBoard.ChangePuzzleResult: return "puzzle result";
         }
         return "?" + change;
     }

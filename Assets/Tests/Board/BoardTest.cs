@@ -5377,6 +5377,13 @@ public class BoardTest : ChessTest {
             + board.flagFallPly + "; settings " + board.gameSettings + "; piece sets " + board.whitePieceSet + "|"
             + board.blackPieceSet;
         for (int i = 0; i < ChessArbiter.NumberCount; i++) text += " " + board.gameNumbers[i];
+        text += "; puzzle " + board.puzzleId + "|" + board.puzzleDate + "|" + board.puzzleRating + "|"
+            + board.puzzleThemes + "|";
+        for (int i = 0; i < board.puzzleSolution.Length; i++) text += " " + board.puzzleSolution[i];
+        text += "|" + board.puzzleProgress + "|" + board.puzzleState + (board.puzzleFailed ? " failed" : "")
+            + (board.puzzleHinted ? " hinted" : "") + (board.puzzleShown ? " shown" : "") + "|" + board.puzzleResult
+            + (board.puzzleDaily ? "|daily" : "|rated") + "|" + board.puzzlePlayerRating + "|"
+            + board.puzzleRatingChange;
         return text;
     }
 
@@ -6800,7 +6807,214 @@ public class BoardTest : ChessTest {
         TestPuzzleSkip();
         TestPuzzleViewTurned();
         TestPuzzleNoGame();
+        TestPuzzleDisplay();
+        TestPuzzleSync();
+        TestPuzzleOwnership();
         CheckInt(board.loggedGames, logged, "puzzle: nothing logged");
+    }
+
+    // ---- 16.7: puzzle state over the network ----
+
+    // The daily mode and the player's rating for display: the player's to set, at a puzzle table only.
+    void TestPuzzleDisplay() {
+        string d = "puzzle display";
+        LobbyWithTwoPlayers();
+        CheckInt(board.SetPuzzleDailyAs("Ana", true), ChessBoard.InputRejected, d + ": not outside Puzzle mode");
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        Check(board.CanSetPuzzleDailyAs("Ana") && !board.CanSetPuzzleDailyAs("Bob"),
+            d + ": the player may set it in the lobby, a bystander not", "wrong answer");
+        CheckInt(board.SetPuzzleDailyAs("Bob", true), ChessBoard.InputRejected, d + ": bystander refused");
+        CheckInt(board.SetPuzzlePlayerRatingAs("Bob", 1600, 0), ChessBoard.InputRejected,
+            d + ": bystander's rating refused");
+        board.AddListener(this);
+        MarkNotifications();
+        CheckInt(board.SetPuzzleDailyAs("Ana", true), ChessBoard.InputAccepted, d + ": daily");
+        CheckTold(ChessBoard.ChangePuzzle, d + ": daily");
+        Check(board.puzzleDaily, d + ": daily set", "rated");
+        MarkNotifications();
+        CheckInt(board.SetPuzzleDailyAs("Ana", true), ChessBoard.InputAccepted, d + ": daily again");
+        CheckNotTold(d + ": daily again changes nothing");
+        CheckInt(board.SetPuzzlePlayerRatingAs("Ana", 1650, 0), ChessBoard.InputAccepted, d + ": rating");
+        CheckTold(ChessBoard.ChangePuzzle, d + ": rating");
+        MarkNotifications();
+        CheckInt(board.SetPuzzlePlayerRatingAs("Ana", 1650, 0), ChessBoard.InputAccepted, d + ": rating again");
+        CheckNotTold(d + ": the same rating changes nothing");
+        board.RemoveListener(this);
+
+        // Kept by Start; the change cleared by a new puzzle; all cleared by a reset.
+        CheckInt(board.StartPuzzleAs("Ana"), ChessBoard.InputAccepted, d + ": started");
+        Check(board.puzzleDaily && board.puzzlePlayerRating == 1650, d + ": kept by Start", "cleared");
+        board.LoadPuzzleAs("Ana", "test", MateInTwoFen, PuzzleSolution(MateInTwoFen, MateInTwoUci), 1500, "", "");
+        board._PlayPuzzleReply();
+        CheckInt(board.SetPuzzlePlayerRatingAs("Ana", 1641, -9), ChessBoard.InputAccepted, d + ": in the session");
+        CheckInt(board.puzzleRatingChange, -9, d + ": the change set");
+        board.LoadPuzzleAs("Ana", "test2", MateInTwoFen, PuzzleSolution(MateInTwoFen, MateInTwoUci), 1500, "", "");
+        CheckString(board.puzzlePlayerRating + " " + board.puzzleRatingChange + (board.puzzleDaily ? " daily" : ""),
+            "1641 0 daily", d + ": a new puzzle clears the change only");
+        board._ClearState();
+        CheckString(board.puzzlePlayerRating + " " + board.puzzleRatingChange + (board.puzzleDaily ? " daily" : ""),
+            "0 0", d + ": a reset clears them");
+    }
+
+    // The round trip of a puzzle's state, as a watcher or a late joiner gets it.
+    void TestPuzzleSync() {
+        string s = "puzzle sync";
+        board.AddListener(this);
+
+        // A Puzzle lobby, as a late joiner gets it.
+        board._ClearState();
+        board.JoinAs(ChessRules.Black, "Ana");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        board.SetPuzzleDailyAs("Ana", true);
+        board._PackState();
+        string sent = StateText();
+        board._ClearState();
+        board._ReceiveState();
+        CheckString(StateText(), sent, s + ": the lobby received as sent");
+
+        // A session with a puzzle under way: the opponent's first move and the player's, a wrong move (failed, a
+        // loss), the hint showing, and the rating shown.
+        PuzzleAtFirstMove(ChessRules.Black, MateInTwoFen, MateInTwoUci, "");
+        board.SetPuzzlePlayerRatingAs("Ana", 1512, 0);
+        CheckInt(board.PieceDroppedAs("Ana", ChessRules.B1, ChessRules.B8), ChessBoard.InputRejected,
+            s + ": a wrong move");
+        Drop("Ana", ChessRules.E2, ChessRules.C4, s);
+        board._PlayPuzzleReply();
+        CheckInt(board.PuzzleHintAs("Ana"), ChessBoard.InputAccepted, s + ": hint");
+        board._PackState();
+        CheckInt(board.syncedPuzzleSolution.Length, 4, s + ": the solution sent");
+        CheckString(board.syncedPuzzleId, "test", s + ": the id sent");
+        CheckInt(board.syncedInts[ChessBoard.SyncChange], ChessBoard.ChangePuzzle, s + ": the change sent");
+        sent = StateText();
+        int hint = board.PuzzleHintSquare();
+        int color = board.PuzzleColor();
+        bool turned = board.ViewTurned();
+        board._ClearState();
+        MarkNotifications();
+        board._ReceiveState();
+        CheckTold(ChessBoard.ChangePuzzle, s + ": received");
+        CheckString(StateText(), sent, s + ": under way received as sent");
+        Check(board.IsPuzzleSession(), s + ": a session", "not a session");
+        CheckInt(board.puzzleState, ChessBoard.PuzzlePlaying, s + ": the player's turn");
+        Check(board.puzzleFailed && board.puzzleHinted, s + ": failed and hinted", "flags lost");
+        CheckInt(board.puzzleResult, ChessBoard.PuzzleResultLoss, s + ": the loss");
+        CheckInt(board.PuzzleHintSquare(), hint, s + ": the hint square");
+        CheckInt(board.PuzzleColor(), color, s + ": the colour solved for");
+        Check(board.ViewTurned() == turned && turned, s + ": turned as sent", "not turned");
+        // The received state is the game's: the player goes on from it.
+        CheckInt(board.PuzzleShowMoveAs("Ana"), ChessBoard.InputAccepted, s + ": show after receiving");
+        board._PackState();
+        sent = StateText();
+        int shown = board.PuzzleShownMove();
+        board._ClearState();
+        board._ReceiveState();
+        CheckString(StateText(), sent, s + ": the shown move received as sent");
+        CheckInt(board.PuzzleShownMove(), shown, s + ": the shown move");
+        Drop("Ana", ChessRules.B1, ChessRules.B8, s);
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, s + ": solved after receiving");
+
+        // Solved, and a daily one, unrated.
+        board.SetPuzzlePlayerRatingAs("Ana", 1512, 0);
+        board._PackState();
+        sent = StateText();
+        board._ClearState();
+        board._ReceiveState();
+        CheckString(StateText(), sent, s + ": solved received as sent");
+        PuzzleAtFirstMove(ChessRules.White, BlackPuzzleFen, BlackPuzzleUci, "2026-12-07");
+        board._PackState();
+        sent = StateText();
+        board._ClearState();
+        board._ReceiveState();
+        CheckString(StateText(), sent, s + ": a daily puzzle received as sent");
+        CheckString(board.puzzleDate, "2026-12-07", s + ": the date");
+
+        // A reset received clears the puzzle.
+        board._ClearState();
+        board._PackState();
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        board._ReceiveState();
+        CheckString(board.puzzleId + "|" + board.puzzleSolution.Length + "|" + board.mode, "|0|0",
+            s + ": a reset received clears it");
+
+        // Invalid: a missing solution or puzzle string.
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        string kept = StateText();
+        board._PackState();
+        board.syncedPuzzleSolution = null;
+        MarkNotifications();
+        board._ReceiveState();
+        CheckNotTold(s + ": no solution ignored");
+        board._PackState();
+        board.syncedPuzzleThemes = null;
+        board._ReceiveState();
+        CheckNotTold(s + ": no themes ignored");
+        CheckString(StateText(), kept, s + ": the state kept");
+
+        board.RemoveListener(this);
+        board._ClearState();
+        board._PackState();
+    }
+
+    // A puzzle table holds one player: its empty seat lets nobody take the board, as both seats taken don't. The
+    // player leaving resets it.
+    void TestPuzzleOwnership() {
+        string o = "puzzle ownership";
+        int resetTime = ChessArbiter.NumberResetAvailableTime;
+
+        board._ClearState();
+        board.JoinAs(ChessRules.White, "Ana");
+        double t = board.lastActivity;
+        Check(board._MayOwnAs("Cleo", false, true, t), o + ": Standard lobby, anyone while a seat is empty",
+            "refused");
+        board.SetModeAs("Ana", ChessGame.ModePuzzle);
+        board.gameNumbers[resetTime] = 120;
+        t = board.lastActivity;
+        Check(!board._MayOwnAs("Cleo", false, true, t), o + ": Puzzle lobby, a bystander refused", "allowed");
+        Check(board._MayOwnAs("Ana", false, true, t), o + ": the player", "refused");
+        Check(board._MayOwnAs("Cleo", true, true, t), o + ": an organizer", "refused");
+        Check(board._MayOwnAs("Cleo", false, false, t), o + ": anyone while the player is away", "refused");
+        Check(board._MayOwnAs("Cleo", false, true, t + 120), o + ": anyone once idle", "refused");
+        board.StartPuzzleAs("Ana");
+        board.gameNumbers[resetTime] = 120;
+        t = board.lastActivity;
+        Check(!board._MayOwnAs("Cleo", false, true, t), o + ": session, a bystander refused", "allowed");
+        Check(board._MayOwnAs("Ana", false, true, t), o + ": session, the player", "refused");
+        Check(!board._PlayersPresent(), o + ": Ana isn't here", "present");
+        Check(board._MayOwn(Networking.LocalPlayer), o + ": the local player while Ana is away", "refused");
+
+        board._ClearState();
+        board.JoinAs(ChessRules.Black, localName);
+        board.SetModeAs(localName, ChessGame.ModePuzzle);
+        Check(board._PlayersPresent(), o + ": the local player at a puzzle table is present", "absent");
+        Check(!board._BothPlayersPresent(), o + ": not both seats", "both");
+
+        // The player leaving: the board reset by its owner, as a lobby whose last seat empties.
+        board.AddListener(this);
+        MarkNotifications();
+        Check(!board._CheckPuzzlePlayerLeft(-1), o + ": the local player here, not reset", "reset");
+        CheckNotTold(o + ": nothing changed");
+        CheckInt(board.mode, ChessGame.ModePuzzle, o + ": still Puzzle");
+        int localId = Networking.LocalPlayer.playerId;
+        Check(board._CheckPuzzlePlayerLeft(localId), o + ": the local player leaving, reset", "not reset");
+        CheckTold(ChessBoard.ChangeLeft, o + ": told as ChangeLeft");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleReset, o + ": reset");
+        CheckSeats("", "", o + ": seats emptied");
+
+        PuzzleAtFirstMove(ChessRules.White, MateInTwoFen, MateInTwoUci, "");
+        Check(board._CheckPuzzlePlayerLeft(-1), o + ": a session whose player has gone, reset", "not reset");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleReset, o + ": session reset");
+        CheckInt(board.mode, ChessGame.ModeStandard, o + ": Standard again");
+        CheckString(board.puzzleId, "", o + ": no puzzle");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputRejected, o + ": no opponent's move played after it");
+
+        // Not a puzzle table: nothing to do, however absent the players.
+        LobbyWithTwoPlayers();
+        Check(!board._CheckPuzzlePlayerLeft(-1), o + ": a Standard lobby isn't reset", "reset");
+        board.RemoveListener(this);
+        board._ClearState();
     }
 
     void TestPuzzleChoosing() {

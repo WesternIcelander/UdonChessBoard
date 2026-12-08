@@ -36,11 +36,45 @@ public static class PuzzleTestBuilder {
             }
             Undo.DestroyObjectImmediate(olds[i].gameObject);
         }
+        CreateNetTest(root);
         EditorSceneManager.MarkSceneDirty(root.scene);
         Selection.activeGameObject = root;
         Debug.Log("[PuzzleTestBuilder] " + (olds.Length > 0 ? "Replaced" : "Created") + " PuzzleTest"
             + (test.slotFile != null ? "" : ", with no slot file (" + SlotPath + " missing)")
             + (test.dailyFile != null ? "" : ", with no daily file (" + DailyPath + " missing)")
             + (test.source == null ? ", with no Chess Puzzles (the Chess Arbiter holds one)" : "") + ". Save the scene.");
+    }
+
+    // PuzzleNetTest (16.7) beside PuzzleTest, on the debug view of the board of the table named NetTable (or the
+    // last debug view found). An existing one is replaced.
+    const string NetScriptPath = "Assets/Tests/Puzzles/PuzzleNetTest.cs";
+    const string NetProgramPath = "Assets/Tests/Puzzles/PuzzleNetTest.asset";
+    const string NetTable = "Chess Table 2";
+
+    static void CreateNetTest(GameObject beside) {
+        if (!EnsureProgramAssets("Create Puzzle Test", NetScriptPath, NetProgramPath)) return;
+        ChessDebugView view = null;
+        ChessDebugView[] views = Object.FindObjectsOfType<ChessDebugView>(true);
+        for (int i = 0; i < views.Length; i++) {
+            if (views[i].board == null) continue;
+            Transform table = views[i].board.transform.parent;
+            if (view == null || (table != null && table.name == NetTable)) view = views[i];
+        }
+        PuzzleNetTest[] olds = Object.FindObjectsOfType<PuzzleNetTest>(true);
+        for (int i = 0; i < olds.Length; i++) Undo.DestroyObjectImmediate(olds[i].gameObject);
+        if (view == null) {
+            Debug.LogWarning("[PuzzleTestBuilder] no debug view in the scene: PuzzleNetTest not placed (Create Debug "
+                + "View first)");
+            return;
+        }
+        GameObject root = new GameObject("PuzzleNetTest");
+        Undo.RegisterCreatedObjectUndo(root, "Create Puzzle Test");
+        root.transform.SetParent(beside.transform.parent, false);
+        root.transform.SetSiblingIndex(beside.transform.GetSiblingIndex() + 1);
+        PuzzleNetTest test = UdonSharpUndo.AddComponent<PuzzleNetTest>(root);
+        test.view = view;
+        test.board = view.board;
+        UdonSharpEditorUtility.CopyProxyToUdon(test);
+        Debug.Log("[PuzzleTestBuilder] PuzzleNetTest on " + view.board.transform.parent.name + "'s board");
     }
 }
