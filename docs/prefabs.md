@@ -79,6 +79,14 @@ Place one per board. After placing it, set:
 - **Board**: the board it shows and acts on, the same **Chess Board** as the view's. The UI adds itself to the board's listeners when it starts; left empty, it logs an error and shows nothing.
 - **I18n**: nothing. The `I18n` sanity check fills it from the Chess Language on build and before Play Mode.
 
+**Puzzle mode's parts** (steps 16.11 to 16.13, [puzzles](puzzles.md)), all in the prefab and already in its fields, so a world sets nothing for them:
+
+- **The mode popup:** **ModeOptions** beside **ModeSetup** (the UI's **Mode Options Panels**), the list of modes (Standard, Chess960, Puzzle) that the Mode button opens and closes; a choice closes it, and Puzzle is greyed out where the board can't take it ([The mode](puzzles.md#the-mode)). It's local to the player who opened it.
+- **Puzzle Controls** and **No Controls Status Bar**, one of each at each end of the table (**Puzzle Controls White** / **Black**, **No Controls Status Bar White** / **Black**: nested instances of `Prefabs/UI/Puzzle Controls.prefab` and `StatusBarNoControls.prefab`), in the UI's **White Puzzle Panels**, **Black Puzzle Panels**, **White Puzzle Status Panels** and **Black Puzzle Status Panels**. The Puzzle Controls hold the title, the player's puzzle rating with its −100 −10 +10 +100 and Reset buttons, the Mode (Rated / Daily), Calendar, Hint, Show Next Move and Next buttons, and the Lichess credit; their buttons are among the UI's **Buttons** and their texts in its `puzzle…Labels` fields. The status bar is a status line without buttons (`puzzleStatusLabels`). Both show at the puzzle player's end only, the buttons only on the player's client ([Who sees what](puzzles.md#who-sees-what)).
+- **Puzzle Calendar**: the daily puzzles' calendar (`ChessPuzzleCalendar`, the UI's **Puzzle Calendar**, its child), standing over the board's centre, shown only to the puzzle player in daily mode while they have it open, turned to face their end ([Daily puzzles and the calendar](puzzles.md#daily-puzzles-and-the-calendar)). Its **DaysOfWeek** row's seven labels (Sunday first) are its **Weekday Labels**.
+
+The puzzles come from the arbiter's [Chess Puzzles](#chess-puzzles); with no **Puzzle Source** on the arbiter, Puzzle stays greyed out in the popup.
+
 **Clock Base Steps** and **Clock Increment Steps** are what the clock's `+` `-` and `++` `--` buttons step through. **Reset Warning Auto Seconds** and **Reset Warning Others Seconds** say how soon the reset warning shows. A world that wants its own UI can leave this prefab out and write a `ChessBoardListener` of its own; the view works without it.
 
 ## Chess Table

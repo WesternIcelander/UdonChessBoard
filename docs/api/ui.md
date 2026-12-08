@@ -13,7 +13,7 @@ A board is in one of five states, its readable field `lifecycle` ([board lifecyc
 | `ChessBoard.LifecycleReset` | 0 | No game, empty seats, the standard position. | A join (to the lobby), a load (to loaded). |
 | `LifecycleLoaded` | 1 | A loaded game (PGN import or an archived game), always in replay. | Continue from here (to in game), reset. |
 | `LifecycleLobby` | 2 | Someone has joined; the seated players choose the mode and clock. | Start (to in game), reset, the last seat left (back to reset). |
-| `LifecycleInGame` | 3 | A game in progress. | Its end (to ended), reset. |
+| `LifecycleInGame` | 3 | A game in progress, or a puzzle session (`mode` `ChessGame.ModePuzzle`, [puzzles](puzzles.md)). | Its end (to ended), reset; a session only by a reset, or its player leaving the seat or the instance. |
 | `LifecycleEnded` | 4 | The game is over; its result is shown. | A takeback or Continue from here (to in game), reset. |
 
 The settings the board plays by (whether draws by agreement, takebacks and each draw claim are allowed, a forced mode or clock) are a snapshot of the arbiter's taken when the board leaves the reset state; several checks below depend on it. Read it with `IsGameSettingOn(ChessArbiter.Setting…)` and `GameNumber(ChessArbiter.Number…)`, as [settings](settings.md) describes.
@@ -26,7 +26,8 @@ Each row is one of the Chess Board UI's buttons: the board methods it calls, and
 |---|---|---|
 | Join/Start (each colour) | `Join(color)` (or `JoinWhite()` / `JoinBlack()`) where `CanJoin(color)`, otherwise `StartGame()`, greyed out until `CanStartGame()` | `CanJoin(color)`, or a seated player in the lobby |
 | Leave (each seat) | `LeaveSeat(color)` | `CanLeaveSeat(color)` in the lobby |
-| Mode | `SetMode(mode)`: the UI switches `ChessGame.ModeStandard` ↔ `ModeChess960` | `CanSetMode()` |
+| Mode | none: opens the UI's own popup of the modes (pressed again, closes it) | `CanSetMode()` |
+| Standard, Chess960, Puzzle (the popup's) | `SetMode(ChessGame.ModeStandard)`, `SetMode(ModeChess960)`, `SetMode(ModePuzzle)`, closing the popup; Puzzle greyed out until `CanChoosePuzzle()` | the popup is open and `CanSetMode()` |
 | `+` `-` (clock), `++` `--` (increment) | `SetClock(baseSeconds, incrementSeconds)`: the UI steps through its `clockBaseSteps` and `clockIncrementSteps`, each greyed out with no step left | `CanSetClock()` |
 | Reset | `ResetBoard()`, on a second press within 3 s | `CanReset()` |
 | Resign (each colour) | `Resign(color)`, on a second press within 3 s | `CanResign(color)` |
@@ -41,21 +42,23 @@ Each row is one of the Chess Board UI's buttons: the board methods it calls, and
 | Import PGN | none: opens the UI's own paste box; its Import button calls `StartImport(text)` | `CanImport()` |
 | I'm here! | `ConfirmPresence()` | the UI's reset warning shows, by `ResetAvailableTime()` and `AutoResetTime()` |
 
+The Puzzle Controls' buttons (Hint, Show Next Move, Next, Rated / Daily, …) are in [puzzles](puzzles.md#a-puzzle-session); in a puzzle session the buttons above that need a game (resigning, draws, replay, takebacks) don't show, since their checks are false.
+
 The buttons are grouped on panels, each shown by the board's state ([Player input](../player-input.md#board-buttons)).
 
 Showing a button only while its check holds is what the Chess Board UI does (the step buttons, Start and the clock's buttons show greyed out where they can't act); a world's UI may instead show a button disabled, or always, since the method refuses anyway. The checks change without the board changing: the time a board has been idle opens Reset to everyone, an organizer can be added, and a clock can run out. The Chess Board UI checks its buttons again once a second as well as on every change.
 
 ### Seats
 
-- **`JoinWhite()`, `JoinBlack()`, `Join(color)`** seat the local player. `CanJoin(color)` holds while the seats are open (a reset board, the lobby, a loaded board) and that seat is empty; a board locked to the player who loaded it is theirs to join first (below). The first join on a reset board takes the settings snapshot and enters the lobby; joining a loaded board leaves it loaded. A player may hold both seats. A join also puts the player's preferred piece set (the arbiter's, [piece sets](piece-sets.md)) on their side, or on both while the other seat is empty. Told as `ChangeJoined`.
-- **`LeaveSeat(color)`** empties the local player's seat before a game starts (the lobby or a loaded board). A lobby whose last seat is left goes back to reset; a loaded board stays loaded. Nobody can empty someone else's seat, organizers included: they reset. Once a game has started, a reset is the only way out. Told as `ChangeLeft`.
+- **`JoinWhite()`, `JoinBlack()`, `Join(color)`** seat the local player. `CanJoin(color)` holds while the seats are open (a reset board, the lobby, a loaded board) and that seat is empty; a board locked to the player who loaded it is theirs to join first (below). The first join on a reset board takes the settings snapshot and enters the lobby; joining a loaded board leaves it loaded. A player may hold both seats. With Puzzle chosen the table holds one player, and the other seat can't be joined ([puzzles](puzzles.md)). A join also puts the player's preferred piece set (the arbiter's, [piece sets](piece-sets.md)) on their side, or on both while the other seat is empty. Told as `ChangeJoined`.
+- **`LeaveSeat(color)`** empties the local player's seat before a game starts (the lobby or a loaded board). A lobby whose last seat is left goes back to reset; a loaded board stays loaded. Nobody can empty someone else's seat, organizers included: they reset. Once a game has started, a reset is the only way out; a puzzle session, which isn't a game, can be left, which resets the board. Told as `ChangeLeft`.
 - **`IsSeated(color, name)`** and **`IsPlayer(name)`** say whether a display name holds a seat (names are compared exactly). For the local player, pass `Networking.LocalPlayer.displayName`.
 
 ### The lobby: mode, clock and Start
 
-- **`SetMode(mode)`** chooses `ChessGame.ModeStandard` (0) or `ModeChess960` (1). `CanSetMode()`: a seated player in the lobby, with the mode not forced (`IsModeForced()`). A loaded game keeps its own mode.
+- **`SetMode(mode)`** chooses `ChessGame.ModeStandard` (0), `ModeChess960` (1) or `ModePuzzle` (2). `CanSetMode()`: a seated player in the lobby, with the mode not forced (`IsModeForced()`). Puzzle needs `CanChoosePuzzle()` too: exactly one seat taken and a puzzle source on the arbiter ([puzzles](puzzles.md)). A loaded game keeps its own mode.
 - **`SetClock(baseSeconds, incrementSeconds)`** chooses the time control: `ChessArbiter.NoClock` (−1) with increment 0 for none, or a base of 1 s to `ChessBoard.MaxBaseTime` (86400) with an increment of 0 to `MaxIncrement` (3600); anything else is rejected (`ChessBoard.IsValidTimeControl(base, increment)` checks it). `CanSetClock()`: a seated player in the lobby or on a loaded board, with the clock not forced (`IsClockForced()`), and not refused by the loader's lock. The Chess Board UI's clock buttons step through its `clockBaseSteps` and `clockIncrementSteps` (Inspector fields); a world's UI offers whatever choices it likes. Both told as `ChangeSettings`.
-- **`StartGame()`** starts the game. `CanStartGame()`: the lobby, both seats filled, and the local player seated. A forced mode and clock are applied first; Chess960 gets a random starting position. Told as `ChangeStarted`.
+- **`StartGame()`** starts the game. `CanStartGame()`: the lobby, both seats filled, the local player seated, and Puzzle not chosen (a puzzle session starts with `StartPuzzle()`, [puzzles](puzzles.md)). A forced mode and clock are applied first; Chess960 gets a random starting position. Told as `ChangeStarted`.
 
 ### Resigning and draws
 
@@ -149,7 +152,7 @@ Read in `OnBoardChanged` (and on a timer for the clocks):
 
 These public fields of `ChessBoard` are API to **read**, never to write (writing one bypasses the board's checks and sync, and the next update overwrites it); so are the position's arrays [board input](board-input.md#reading-the-position) names (`board`, `state`, `replayBoard`, `moveHistory`, `halfmoveClock`, `moveNumber`). Any other `[NonSerialized]` field isn't API ([index](README.md#whats-supported)):
 
-`lifecycle`, `mode`, `baseTime`, `increment`, `whitePlayer`, `blackPlayer`, `loadedBy`, `ending`, `winner`, `drawOfferColor`, `takebackColor`, `takebackPly`, `replayMode`, `replayIndex`, `replayCustom`, `moveCount`, `notation` (entries below `moveCount`), `startMoveNumber`, `replaySourceWhite`, `replaySourceBlack`, `replaySourceResult`, `gameId`, `continuedFrom`, `lastChange`, `lastChangeReceived`, `importStatus`, `importResult`, `importFailedAt`.
+`lifecycle`, `mode`, `baseTime`, `increment`, `whitePlayer`, `blackPlayer`, `loadedBy`, `ending`, `winner`, `drawOfferColor`, `takebackColor`, `takebackPly`, `replayMode`, `replayIndex`, `replayCustom`, `moveCount`, `notation` (entries below `moveCount`), `startMoveNumber`, `replaySourceWhite`, `replaySourceBlack`, `replaySourceResult`, `gameId`, `continuedFrom`, `lastChange`, `lastChangeReceived`, `importStatus`, `importResult`, `importFailedAt`, and the puzzle's fields [puzzles](puzzles.md#reading-the-puzzle) lists (`puzzleId`, `puzzleState`, `puzzleResult`, …).
 
 Of the Inspector fields, a UI reads `arbiter` (for `HasSelection()`) and `importer` (for `MoveCount()`).
 
@@ -185,12 +188,15 @@ Derive from `ChessBoardListener` and add the listener to the board: `board.AddLi
 | `ChangeActivity` | 16 | Only a touch: received from another client, never told on the toucher's own. Nothing to redraw. |
 | `ChangeLeft` | 17 | A seat left (also when it resets the lobby). |
 | `ChangePieceSet` | 18 | A side's piece set changed; the position is the same. |
+| `ChangePuzzle` | 19 | Puzzle mode: a puzzle loaded or skipped, a hint, the shown move, or the display fields ([puzzles](puzzles.md#being-told-of-changes)). |
+| `ChangePuzzleMove` | 20 | Puzzle mode: a move of the puzzle played, the player's or the opponent's. |
+| `ChangePuzzleResult` | 21 | Puzzle mode: a wrong move that failed the puzzle; nothing played. |
 
 A UI usually redraws everything on any change and uses `lastChange` only for effects: the Chess Board UI plays its sounds by it (a draw offer's notification only when `drawOfferColor` has just appeared, since `ChangeRequest` is also a decline). Several changes can arrive between two frames; the Chess Board UI redraws once, on the next frame.
 
 ## Text
 
-The package's UI keeps no text in code: every string comes from the **Chess Language** object (`SiggiUSTools.I18n`) by key, from the language packs under `Packages/io.siggi.chessboard/Languages/` (`en.json` the English one). A world's own UI shows the same texts by giving its behaviour an `I18n i18n` field set to the Chess Language object, reading each string with `ChessUtil.Text(i18n, key)` (the key itself if the field is empty), filling placeholders with `I18n.Format(text, new string[] { "name", value, … })`, and reading them again when the player changes language: register with `i18n.AddLanguageChangeListener(this)` and give the behaviour a `public void OnLanguageChange()`. The Chess Board UI's button labels are `button_…` keys (`button_join`, `button_resign`, …), its status lines `status_…`, `player_…` and `replay_…`, its PGN box's `pgn_…` and `import_…`, and how a game ended is `ChessGame.EndingKey(ending, winner)`. [Text](text.md) lists every key with its placeholders.
+The package's UI keeps no text in code: every string comes from the **Chess Language** object (`SiggiUSTools.I18n`) by key, from the language packs under `Packages/io.siggi.chessboard/Languages/` (`en.json` the English one). A world's own UI shows the same texts by giving its behaviour an `I18n i18n` field set to the Chess Language object, reading each string with `ChessUtil.Text(i18n, key)` (the key itself if the field is empty), filling placeholders with `I18n.Format(text, new string[] { "name", value, … })`, and reading them again when the player changes language: register with `i18n.AddLanguageChangeListener(this)` and give the behaviour a `public void OnLanguageChange()`. The Chess Board UI's button labels are `button_…` keys (`button_join`, `button_resign`, …), its status lines `status_…`, `player_…` and `replay_…`, its PGN box's `pgn_…` and `import_…`, the Puzzle Controls' and status bars' `puzzle_…`, the calendar's `calendar_…`, and how a game ended is `ChessGame.EndingKey(ending, winner)`. [Text](text.md) lists every key with its placeholders.
 
 ```csharp
 using SiggiChessBoard;

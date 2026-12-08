@@ -25,6 +25,7 @@ Unity only imports what's under `Assets/` and `Packages/`, so `JavaChessBoard/` 
 - The Java library stays as the reference implementation for behaviour (move generation, notation, FEN/PGN), not as code to mirror structurally.
 - Where the port has an equivalent of a Java name (fields, options, concepts), keep the Java name, e.g. `prohibitSelfCheck`.
 - Main use is live play. PGN import is rare: loading a saved game into replay mode.
+- Besides games, a table can host a puzzle session: one player solving Lichess puzzles, rated or daily, while others watch ([Puzzles](puzzles.md), section 16 of the plan; for world scripts, [the puzzle API](api/puzzles.md)).
 
 ## Environment
 

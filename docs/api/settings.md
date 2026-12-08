@@ -28,11 +28,13 @@ There are ten on/off settings, each one bit of an `int`, and five numeric settin
 |---|---|---|
 | `NumberResetAvailableTime` | 0 | Seconds a board must be idle before anyone may reset it; `Never` (−1) for never (then only the seated players and organizers may). |
 | `NumberAutoResetTime` | 1 | Seconds idle after which a board resets itself; `Never` (−1) for never. |
-| `NumberForcedMode` | 2 | `ChessGame.ModeStandard` (0) or `ChessGame.ModeChess960` (1). Used only while `SettingModeForced` is on. |
+| `NumberForcedMode` | 2 | `ChessGame.ModeStandard` (0) or `ChessGame.ModeChess960` (1). Used only while `SettingModeForced` is on. Puzzle mode can't be forced: `ModePuzzle` here counts as an unknown mode (below), and forcing the mode keeps Puzzle out of the lobby ([puzzles](puzzles.md)). |
 | `NumberForcedBaseTime` | 3 | Seconds; `NoClock` (−1) for an untimed game. Used only while `SettingClockForced` is on. |
 | `NumberForcedIncrement` | 4 | Seconds added per move (ignored with no clock). Used only while `SettingClockForced` is on. |
 
 **Numbers are corrected** where they're combined (`SetDefaultNumber`, and every effective value): any time below −1 becomes `Never` / `NoClock`, a reset-available time above the auto-reset time (both set) becomes the auto-reset time ([inactivity](../inactivity.md)), an unknown forced mode becomes Standard, a negative increment 0. Nothing checks a forced time control's upper limits: keep it to what a player could choose, `ChessBoard.IsValidTimeControl(base, increment)` (`NoClock` with increment 0, or 1 s to `ChessBoard.MaxBaseTime` (24 h) with an increment of 0 to `ChessBoard.MaxIncrement` (1 h)). A number index outside 0 to `NumberCount` − 1 is refused by the setters (`false`); the getters don't check it.
+
+The arbiter's **Puzzle Source** (`puzzleSource`, its nested **Chess Puzzles**) isn't a setting: it's where every board's puzzles come from, and with it empty no board offers Puzzle mode. It isn't synced or snapshotted; set it in the Inspector ([puzzles](puzzles.md#the-puzzle-source)).
 
 ## Three layers
 

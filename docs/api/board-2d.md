@@ -171,6 +171,7 @@ The 2D view is a `ChessBoardListener` that only reads the board, and the pattern
 - **Time passes without changes.** The clocks run without the board telling anyone, so the view redraws its texts on a timer too: every 0.1 s while `IsClockRunning()` (as the Chess Board UI does), once a second otherwise.
 - **A position other than the board's** is built on arrays of its own: the view copies the board's `board` and `state` into a `byte[64]` and an `int[ChessPosition.StateLength]` and undoes the moves after its ply with `ChessPosition.UnmakeMove(position, state, moveHistory[i])`, from the last move down. It never reads `PieceAt`, which follows the board's replay. Rebuilding from the latest each redraw costs a few milliseconds on a 300-move game and can't fall out of step with a takeback or a load ([rules](rules.md)).
 - **Texts from the language pack,** written again on `OnLanguageChange` ([text](text.md)).
+- **Turned in puzzle mode.** While the board's `ViewTurned()` holds, the view draws square `s` in the place of square `63 - s` (h8 bottom left), so the player's colour is at the bottom. A display of the world's own that draws a board does the same ([puzzles](puzzles.md#turning-the-board)); one that only shows text needn't.
 
 A scoreboard over one board, as a pattern:
 

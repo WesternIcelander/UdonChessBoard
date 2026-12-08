@@ -13,11 +13,11 @@ The standard starting position.
 
 ## Puzzle
 
-`ChessGame.ModePuzzle` (step 16.6): one player at a table solves Lichess puzzles instead of a game. It's chosen in the lobby while one seat is taken and can't be forced (the forced mode stays Standard or Chess960). A puzzle session isn't a game: never logged, archived or exported. See [Puzzles](puzzles.md).
+`ChessGame.ModePuzzle` (step 16.6): one player at a table solves Lichess puzzles instead of a game, rated (around their own puzzle rating, kept in their PlayerData) or daily (the puzzle of a day chosen on a calendar), while everyone else watches. It's chosen from the lobby's mode popup while exactly one seat is taken and the arbiter has a puzzle source (step 16.11), and then the other seat can't be joined; it can't be forced (the forced mode stays Standard or Chess960). The board turns so the colour played has its home ranks at the player's end. A puzzle session isn't a game: no clocks, draws, resignations, takebacks or replay, no game ID, and never logged, archived or exported. See [Puzzles](puzzles.md) for the design and [the puzzle API](api/puzzles.md) for a world's own scripts.
 
 ## Fog of War (later)
 
-**Deferred: not part of the first version.** The first version offers Standard Chess and Chess960. The rules core still includes the `prohibitSelfCheck` option described below, so Fog of War can be added later without reworking it. Everything else in this subsection is a sketch for that later work.
+**Deferred: not part of the first version.** The first version offers Standard Chess, Chess960 and Puzzle. The rules core still includes the `prohibitSelfCheck` option described below, so Fog of War can be added later without reworking it. Everything else in this subsection is a sketch for that later work.
 
 - **`prohibitSelfCheck` (in the first version):** a flag passed to the rules code, with the same name and meaning as the Java's `Board.prohibitSelfCheck` (default `true`). When `false`, legal-move generation skips the attack-check filter and the castling check conditions, and check/checkmate detection reports nothing. Published perft values only cover normal rules, so test the `false` setting against the Java with `prohibitSelfCheck = false`.
 

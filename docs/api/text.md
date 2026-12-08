@@ -93,7 +93,7 @@ From the first release (17.1) on, the keys are public API, kept by [compatibilit
 
 ## Every key
 
-Where it shows: **UI** (the **Chess Board UI**: its buttons, status panel and PGN box), **2D view** (the **2D Chess Board View**: its board label, players and status), **wall** (the **Game History Wall** and **Personal History Wall**), **menu** (the **Chess Settings Menu**), **view** (the **Chess Board View**'s hover texts on pieces, squares and promotion pieces), **holder** (the **Movable 2D Chess Board View**'s hover texts). A key whose text fills another's placeholder shows where that one does.
+Where it shows: **UI** (the **Chess Board UI**: its buttons, status panel and PGN box), **2D view** (the **2D Chess Board View**: its board label, players and status), **wall** (the **Game History Wall** and **Personal History Wall**), **menu** (the **Chess Settings Menu**), **view** (the **Chess Board View**'s hover texts on pieces, squares and promotion pieces), **holder** (the **Movable 2D Chess Board View**'s hover texts), **calendar** (the **Puzzle Calendar** in the Chess Board UI). A key whose text fills another's placeholder shows where that one does.
 
 ### Shared words
 
@@ -103,6 +103,7 @@ Where it shows: **UI** (the **Chess Board UI**: its buttons, status panel and PG
 | `color_black` | Black | | as `color_white` |
 | `mode_standard` | Standard | | `${mode}` in `button_mode` and `status_lobby` (UI, 2D view); the menu's Forced mode value |
 | `mode_chess960` | Chess960 | | as `mode_standard` |
+| `mode_puzzle` | Puzzle | | `${mode}` in `button_mode` and `status_lobby_puzzle` (UI, 2D view); the mode popup's Puzzle choice (Standard and Chess960 are named by the two above there too) |
 | `unknown_name` | ? | | a missing name in `status_loaded` (UI, 2D view) and the wall's rows; a move without notation in `replay_move` |
 | `board_number` | Board ${number} | `number` (from 1) | the 2D view's board label; the menu's scope (`settings_scope`'s value) |
 | `moves_one` | 1 move | | `${moves}` in the wall's rows and `import_running` (UI) for one |
@@ -179,6 +180,7 @@ The UI's status panel and the 2D view's players and status write these the same 
 | `player_flag_fallen` | GG | | in place of `0:00` as a seat's time, for the side out of time in a game played on untimed |
 | `status_reset` | Join White or Black to play | | a reset board |
 | `status_lobby` | Lobby: ${mode}, ${clock} | `mode`, `clock` | a board in the lobby |
+| `status_lobby_puzzle` | Lobby: ${mode} | `mode` (`mode_puzzle`) | a board in the lobby with Puzzle chosen, which has no clock |
 | `status_loaded` | Loaded game: ${white} vs ${black} | `white`, `black` (names, `unknown_name` for none) | a loaded game |
 | `status_loaded_chess960` | Loaded game: ${white} vs ${black} (Chess960) | `white`, `black` | a loaded Chess960 game |
 | `status_time_up` | ${color}'s time is up | `color` | in a game, the side to move out of time, before the owner ends it |
@@ -242,6 +244,74 @@ How a game ended. No code names these keys whole: `ChessGame.EndingKey(ending, w
 | `hover_promote_queen` | Promote to queen | **view**: the queen among them |
 
 The four `hover_promote_` keys are built in code too: `"hover_promote_"` and the promotion piece's type in lower case (`knight`, `bishop`, `rook`, `queen`).
+
+### Puzzle mode: the Puzzle Controls and the status bars
+
+All on the **UI**, at the puzzle player's end ([puzzles](../puzzles.md#who-sees-what)). The **Puzzle Controls** show the title, the rating and the credit to everyone, and their buttons only on the player's client. The status text (`puzzle_status_…`) shows in a session on the **No Controls Status Bar** at the player's end and in the status display (the 2D view keeps its own status lines); it's one to three lines (what to do or the result, then a line saying the move was wrong or the puzzle unrated, then the puzzle's id). The mode's name, `mode_puzzle`, is under [shared words](#shared-words), and `status_lobby_puzzle` under [players and status lines](#players-and-status-lines).
+
+| Key | English | Placeholders | Shows |
+|---|---|---|---|
+| `puzzle_title` | Puzzle Mode | | the Puzzle Controls' title |
+| `puzzle_credit` | Puzzles provided by lichess.org | | the Puzzle Controls' credit line ([puzzles](../puzzles.md#where-the-puzzles-come-from)) |
+| `puzzle_rating_label` | Rating: | | beside the player's puzzle rating (the number itself isn't text) |
+| `puzzle_reset_rating` | Reset | | Reset (the puzzle rating, once it's set) |
+| `puzzle_reset_sure` | Sure? | | that Reset after its first press |
+| `puzzle_mode_rated` | Rated | | the Mode button in rated mode |
+| `puzzle_mode_daily` | Daily | | the Mode button in daily mode |
+| `puzzle_calendar` | Calendar | | the Calendar button |
+| `puzzle_hint` | Hint | | the Hint button |
+| `puzzle_show_move` | Show Next Move | | the Show Next Move button |
+| `puzzle_next_start` | Start | | Next, before the first puzzle (in the lobby) |
+| `puzzle_next_skip` | Skip Puzzle | | Next, while a puzzle is under way |
+| `puzzle_next_next` | Next Puzzle | | Next, once the puzzle is solved |
+| `puzzle_status_lobby` | Press Start to solve puzzles | | the status bars' text in the lobby with Puzzle chosen (the No Controls Status Bar shows only once the session has started, so the package's UI writes it without showing it; the status display says `status_lobby_puzzle` then) |
+| `puzzle_status_profile_loading` | Loading your puzzle rating… | | in place of `puzzle_status_lobby`, on the player's client until their PlayerData is restored |
+| `puzzle_status_loading` | Loading the puzzle… | | the status bar while the board waits for a puzzle |
+| `puzzle_status_find_white` | Find the best move for White | | the first line while solving, for White |
+| `puzzle_status_find_black` | Find the best move for Black | | as `puzzle_status_find_white`, for Black |
+| `puzzle_status_wrong` | That's not the move! Try something else. | | the second line after a wrong move |
+| `puzzle_status_unrated` | Unrated | | the second line once Hint or Show Next Move made a rated puzzle unrated |
+| `puzzle_status_solved` | Puzzle solved | | `${result}` below, for a puzzle solved without a wrong move |
+| `puzzle_status_failed` | Puzzle failed | | `${result}` below, for a puzzle solved after a wrong move |
+| `puzzle_status_result_rated` | ${result}, rating ${change} | `result` (`puzzle_status_solved` or `_failed`), `change` (the rating change, with its sign: `+7`, `-12`, `+0`) | the first line once a rated puzzle is solved and its result counted |
+| `puzzle_status_result_unrated` | ${result}, unrated | `result` | the first line once an unrated or daily puzzle is solved |
+| `puzzle_status_id` | Puzzle ${id} | `id` (the Lichess puzzle id) | the last line, for a rated puzzle |
+| `puzzle_status_id_daily` | Daily puzzle of ${date}: ${id} | `date` (`yyyy-mm-dd`), `id` | the last line, for a daily puzzle |
+| `puzzle_status_error_download` | The puzzle couldn't be downloaded: ${error} | `error` (VRChat's download error text, not translated) | on the player's client in place of `puzzle_status_loading`, after the last request failed: a download failed or a file didn't read |
+| `puzzle_status_error_no_day` | There are no daily puzzles for ${date} | `date` (`yyyy-mm-dd`) | as above: a date that isn't one, or a year without daily puzzles |
+| `puzzle_status_error_no_daily_puzzle` | No daily puzzle on ${date} | `date` (`yyyy-mm-dd`) | as above: a day without a daily puzzle |
+| `puzzle_status_error_no_puzzle` | No puzzle found | | as above: no rated puzzle to give (no band, or none left that the player hasn't had recently) |
+
+### Puzzle mode: the calendar
+
+All on the **calendar** (the **Puzzle Calendar** in the Chess Board UI, which only the puzzle player sees, in daily mode).
+
+| Key | English | Placeholders | Shows |
+|---|---|---|---|
+| `calendar_january` | January | | the month shown, January |
+| `calendar_february` | February | | as `calendar_january`, February |
+| `calendar_march` | March | | … March |
+| `calendar_april` | April | | … April |
+| `calendar_may` | May | | … May |
+| `calendar_june` | June | | … June |
+| `calendar_july` | July | | … July |
+| `calendar_august` | August | | … August |
+| `calendar_september` | September | | … September |
+| `calendar_october` | October | | … October |
+| `calendar_november` | November | | … November |
+| `calendar_december` | December | | … December |
+| `calendar_sunday_letter` | S | | the first column's heading (weeks start on Sunday): one letter, or as short as the language allows, since each heads a column of day buttons |
+| `calendar_monday_letter` | M | | as `calendar_sunday_letter`, the second column |
+| `calendar_tuesday_letter` | T | | … the third |
+| `calendar_wednesday_letter` | W | | … the fourth |
+| `calendar_thursday_letter` | T | | … the fifth |
+| `calendar_friday_letter` | F | | … the sixth |
+| `calendar_saturday_letter` | S | | … the seventh |
+| `calendar_selected_day` | Selected Day: ${date} | `date` (`yyyy-mm-dd`) | under the days, the day selected (empty with none) |
+| `calendar_next_direction` | Next Direction: | | beside the direction button (`<` earlier, `>` later: not in the pack) |
+| `calendar_ok` | OK | | the OK button, playing the selected day's puzzle |
+
+The month and weekday keys are built in code: `"calendar_"` and the month's English name in lower case (`january` … `december`), and `"calendar_"`, the weekday's (`sunday` … `saturday`) and `"_letter"`. The year and the day numbers aren't text.
 
 ### The history walls
 

@@ -7,6 +7,7 @@ How a world's own UdonSharp scripts use the chess package: its own buttons and d
 - [UI](ui.md): what to call when a player presses each of the board's buttons, the `Can…` / `Is…` checks that decide whether a button shows, the status getters, and being told of changes (`ChessBoardListener`). For a world replacing or adding to the **Chess Board UI**.
 - [Board input](board-input.md): the board and its pieces outside the UI: reading the position and the moves, telling the board a piece was picked up, dropped or promoted, and which change was which, for a world's own pieces or animations.
 - [Settings](settings.md): the arbiter's instance defaults, per-board overrides and a board's snapshot, changing them from a script, who may (organizers, `SimpleAuth`), and noticing a change.
+- [Puzzles](puzzles.md): puzzle mode from a script: the board's puzzle methods, getters and changes, asking the **Chess Puzzles** source for puzzles, the player's puzzle rating, and turning a world's own board model with the board.
 - [History](history.md): the archives (`GameArchive`) and their games, deleting, the pick of an archived game and loading it onto a board, and what's logged when.
 - [Piece sets](piece-sets.md): a step-by-step guide to a chess piece set of the world's own, from importing the models to players choosing it.
 - [2D view](board-2d.md): the 2D board view from a world's scripts (which board, its own replay, restyling, the movable holder), and as a pattern for a read-only display of the world's own.
@@ -19,10 +20,11 @@ A world places the [prefabs](../prefabs.md); each behaviour below is the one a s
 
 | Object (prefab) | Behaviour | References (Inspector field) | Referenced by |
 |---|---|---|---|
-| **Chess Arbiter** | `ChessArbiter`: the instance's settings, organizers, piece sets and the pick of an archived game | its `SimpleAuth` (on the same object), `pieceSets` (the nested **Low Poly Chess Pieces** first, then **Claude Chess Pieces**), `archives` | every board's and the settings menu's `arbiter` |
+| **Chess Arbiter** | `ChessArbiter`: the instance's settings, organizers, piece sets and the pick of an archived game | its `SimpleAuth` (on the same object), `pieceSets` (the nested **Low Poly Chess Pieces** first, then **Claude Chess Pieces**), `archives`, `puzzleSource` (its nested **Chess Puzzles**) | every board's and the settings menu's `arbiter` |
 | **Chess Board** (in each **Chess Table**) | `ChessBoard`: one board's game, rules, seats and synced state | `arbiter`, `importer` (its child `ChessPgnImporter`), `listeners` | the view's and UI's `board`, the settings menu's and 2D views' `boards`, a 2D view's `lockedBoard` |
 | **Chess Board View** | `ChessBoardView`: the 3D board, pieces, highlights and sounds | `board`, `i18n` | (none) |
 | **Chess Board UI** | `ChessBoardUI`: the buttons, status panel and PGN box | `board`, `i18n` | (none) |
+| **Chess Puzzles** (nested in the **Chess Arbiter**) | `ChessPuzzleSource`: downloads puzzle mode's puzzles for the local player | (none) | the arbiter's `puzzleSource` |
 | **Game Archive**, **Personal Game Archive** | `InstanceGameArchive` (synced, the instance's last 50 games), `PersonalGameArchive` (local, the player's own games across visits), both a `GameArchive` | (its holders) | the arbiter's `archives`, a history wall's `archive` |
 | **Game History Wall**, **Personal History Wall** | `GameHistoryWall`: an archive's list of games, export and pick | `archive`, `i18n` | (none) |
 | **Chess Settings Menu** | `ChessSettingsMenu`: the organizers' in-world settings | `arbiter`, `boards`, `i18n` | (none) |
@@ -32,7 +34,7 @@ A world places the [prefabs](../prefabs.md); each behaviour below is the one a s
 
 - **Listeners.** The view, the UI and the 2D view are `ChessBoardListener`s: each adds itself to its board's listeners when it starts (`board.AddListener(this)`) and draws from the board's getters whenever the board tells it of a change. They don't know each other, so any of them can be left out or replaced by a world's own listener. A world's listener is added the same way, or listed in the board's **Listeners** in the Inspector.
 - **Who tells whom.** A board tells its listeners of its own changes (`OnBoardChanged`, `OnNotationFilled`, `OnImportChanged`). The arbiter tells every board of a change to its settings or to the pick, and each board passes it on to its listeners (`OnArbiterChanged(board, change)`). The arbiter and the archives have no listeners of a world's own: a world's script that watches them listens on a board (`OnArbiterChanged`) or polls their `changes` counter, comparing it with the value it last drew as the settings menu does ([settings](settings.md), [history](history.md)).
-- **Filled in for you.** The wiring script fills in the empty references between them (each board's and the menu's `arbiter`, the arbiter's `archives`, the walls' `archive`, the menu's and 2D views' `boards`) when the scene is saved, when Play Mode starts and before every build; the `i18n` fields are the `I18n` sanity check's ([prefabs](../prefabs.md#wiring)). A world's own script's references to them are its own to set.
+- **Filled in for you.** The wiring script fills in the empty references between them (each board's and the menu's `arbiter`, the arbiter's `archives` and `puzzleSource`, the walls' `archive`, the menu's and 2D views' `boards`) when the scene is saved, when Play Mode starts and before every build; the `i18n` fields are the `I18n` sanity check's ([prefabs](../prefabs.md#wiring)). A world's own script's references to them are its own to set.
 
 ## Numbers shared by every document
 
@@ -109,7 +111,7 @@ public class TurnSign : ChessBoardListener {
 
 The API is exactly what these documents name: the classes, public methods, Inspector fields, readable fields, constants and return values they describe, which [compatibility](../compatibility.md) (rule 6) keeps across releases from the first one on. Everything else is internal and may change or go in any release, in particular:
 
-- **public methods starting with `_`** (`_PackState`, `_LoadImport`, `_Press…`, …): public only because another of the package's behaviours, a test, a UI event or `SendCustomEvent` calls them (step 13.7);
+- **public methods starting with `_`** (`_PackState`, `_LoadImport`, `_Press…`, …): public only because another of the package's behaviours, a test, a UI event or `SendCustomEvent` calls them (step 13.7), except the three answer events a puzzle requester implements (`_OnPuzzleReady`, `_OnPuzzleYearReady`, `_OnPuzzleFailed`, [puzzles](puzzles.md#answers));
 - **public fields not shown in the Inspector** (`[NonSerialized]` ones such as the board's synced fields, its clock history, the arbiter's `boards`), unless a document names one as readable;
 - the editor scripts, the test behaviours and debug views under `Assets/Tests/`, and the inner objects of the prefabs.
 

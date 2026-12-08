@@ -62,6 +62,14 @@ Each also counts as a touch, keeping the board from going idle ([inactivity](../
 - **Promotion:** a pawn dropped on the last rank matches four moves, so `PieceDropped` answers **`InputPromotionNeeded`** and plays nothing. Ask the player for the piece, then call `PromotionChosen(from, to, pieceType)` with the same squares and `ChessRules.Queen`, `Rook`, `Bishop` or `Knight`; any other type is rejected, so a picker that can be cancelled passes `ChessRules.NoPieceType` to put the pawn back. The board keeps nothing meanwhile: `PromotionChosen` can be called without a drop before it, and a promotion whose position has gone (the board changed) is rejected like any move no longer legal. The view's promotion ghosts have no cancel: the pawn waits on its square, and no piece is a pickup, until a ghost is chosen or the board changes (other than a `ChangeActivity` or `ChangePieceSet`, which change no position).
 - A move's other effects follow from it: a move that checkmates or stalemates, or makes an automatic draw, ends the game with it (still `ChangeMove`); a move by the side a draw was offered to declines the offer ([UI](ui.md)).
 
+### In a puzzle
+
+In a puzzle session ([puzzles](puzzles.md)) the same calls make the player's moves, checked against the puzzle's solution instead of only the rules:
+
+- **Who may move:** the puzzle's player, whichever seat they took and whichever colour they solve for, on their turn (`puzzleState` `PuzzlePlaying`). While the opponent's move is due, a puzzle loads or it's solved, `CanPickUp` is false and `LegalMovesFrom` gives no moves. There's no clock, replay or free move.
+- **A drop is matched** to a legal move as in a game (castling and promotion the same, `InputPromotionNeeded` too), then compared with the solution's next move: that move, or any move that checkmates where the solution's move mates too, is played (`InputAccepted`, told as `ChangePuzzleMove`), and the opponent's reply follows half a second later (`ChangePuzzleMove` again), or the puzzle is solved. For a promotion only the solution's piece is right.
+- **A wrong move** (legal, but not the solution's) is rejected and nothing is played: the first one fails the puzzle and is told as **`ChangePuzzleResult`** (sent to everyone, since the puzzle's state changed); a later one is a plain `ChangeRejected`, local only. Either way the view puts the piece back, and the player tries again from the same position.
+
 ### In replay: free moves
 
 In replay the pieces move freely on the replay board, for whoever may work the replay controls (an organizer, a seated player, or anyone on a board nobody has joined; the loader and organizers on a board locked to its loader). `PiecePickedUp(square)` needs any piece on `square` of the position shown; `PieceDropped(from, to)` puts it on `to`, replacing whatever stood there (kings too), with no legality, castling or promotion, and is told as `ChangeFreeMove`. The position becomes custom (`replayCustom`, `LastMove()` 0), which cancels a pending takeback request; stepping shows the game's positions again. `LegalMovesFrom` gives no moves in replay: every other square is a target. `PromotionChosen` is rejected in replay.
@@ -100,6 +108,9 @@ Derive from `ChessBoardListener` and add it with `board.AddListener(this)` ([UI]
 | `ChangeTakeback`, `ChangeEnteredReplay`, `ChangeLeftReplay` | Another position is shown: the game's from an earlier ply, or replay's. |
 | `ChangeReset`, `ChangeLoaded`, `ChangeContinued`, `ChangeStarted` | A new position (the standard start, a loaded game, a Chess960 start). |
 | `ChangePieceSet` | A side's piece set changed; **nothing moved**, and a promotion waiting for its piece still waits. |
+| `ChangePuzzleMove` | A move of the puzzle, the player's or the opponent's: `LastMove()` is it, as for `ChangeMove`. |
+| `ChangePuzzle` | A puzzle loaded (a new position, with no moves played) or skipped, a hint or the shown move ([puzzles](puzzles.md)). |
+| `ChangePuzzleResult` | A wrong puzzle move: nothing moved, put back the piece the player was holding (as for `ChangeRejected`, but sent to everyone). |
 | `ChangeActivity` | Only a touch from another client; nothing changed. |
 | any other | Seats, settings, requests or the result; the pieces are as they were. |
 
