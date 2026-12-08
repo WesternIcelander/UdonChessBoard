@@ -3202,11 +3202,304 @@ public class ViewTest : ChessTest {
         Redraw();
         SetRequestRules(false);
         view._SetInputStyle(savedSoundStyle);
+        RunPuzzleChecks();
         view.animateMoves = savedAnimate;
         view.muted = false;
         ui.muted = false;
         TestLanguage();
         LogSummary();
+    }
+
+    // ---- 16.8: puzzle mode's orientation and highlights ----
+
+    // Lichess puzzle ctYLN, solved as Black: Kh4 Qf4+ g4 Qxg4#. Lichess puzzle zICI2, solved as White, with a
+    // promotion: ...Rd2 h8=Q Rxc2+ Kb1 (as in BoardTest).
+    const string BlackPuzzleFen = "1rb3k1/pp2Q2p/6p1/2pp2N1/2P1B3/4q1K1/P1P3PP/R6R w - - 3 20";
+    const string BlackPuzzleUci = "g3h4 e3f4 g2g4 f4g4";
+    const string PromotionPuzzleFen = "3r4/p6P/8/2p5/2B1pk2/5p2/PPP3r1/2K2R2 b - - 0 53";
+    const string PromotionPuzzleUci = "d8d2 h7h8q d2c2 c1b1";
+
+    // The view drawn turned half round while the board says (ViewTurned): each piece at its square's point reflection
+    // and turned half round, the square targets and marks with them, a turnWithBoard object turned about the view's
+    // vertical axis and back; the hint's mark and the shown move's line where the board says; the opponent's move
+    // travelling as a received move; and solving while turned, by clicks, by drops and with a promotion's ghosts.
+    // Animations off but where said; the board cleared after.
+    void RunPuzzleChecks() {
+        string p = "puzzle view";
+        int savedStyle = view.inputStyle;
+        Transform[] savedTurning = view.turnWithBoard;
+        // A probe for turnWithBoard: a copy of the last-move mark, off the board's centre, turned a little.
+        GameObject probe = Instantiate(view.lastMoveMark);
+        probe.SetActive(true);
+        Transform probeTransform = probe.transform;
+        probeTransform.position = ProbeHome();
+        probeTransform.rotation = ProbeHomeTurn();
+        view.turnWithBoard = new Transform[] { null, probeTransform };
+        Check(Utilities.IsValid(view.shownMoveLine), p + ": the shown-move line made on Start", "none");
+        if (Utilities.IsValid(view.shownMoveLine)) {
+            Check(view.shownMoveLine != view.lastMoveLine && view.shownMoveLine.transform.parent
+                == view.lastMoveLine.transform.parent, p + ": the shown-move line beside the last-move line",
+                "parent " + view.shownMoveLine.transform.parent.name);
+            Check(MaterialOf(view.shownMoveLine) == MaterialOf(view.lastMoveLine),
+                p + ": the shown-move line in the last-move colour", "another material");
+        }
+
+        // White's seat, solving as Black: turned from the load on.
+        view._SetInputStyle(ChessBoardView.InputClicks);
+        PuzzleSessionHere(ChessRules.White, p + ": White's seat");
+        Check(!view.turned, p + ": not turned before a puzzle", "turned");
+        CheckInt(board.LoadPuzzleAs(localName, "ctYLN", BlackPuzzleFen, PuzzleMoves(BlackPuzzleFen, BlackPuzzleUci),
+            1500, "mate mateIn2", ""), ChessBoard.InputAccepted, p + ": ctYLN loaded");
+        Redraw();
+        Check(board.ViewTurned() && view.turned, p + ": ctYLN from White's seat: turned", "board "
+            + board.ViewTurned() + ", view " + view.turned);
+        CheckTurnedPlaces(true, p + ": ctYLN turned");
+        CheckView(p + ": ctYLN turned");
+        CheckProbe(true, p + ": ctYLN turned");
+        CheckLastMove("", "", p + ": ctYLN loaded");
+        // The opponent's move travels as a received move does.
+        view.animateMoves = true;
+        int king = BeforeMove("g3");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, p + ": Kh4 played");
+        Redraw();
+        CheckTravel(king, "h4", false, p + ": Kh4");
+        CheckInt(TravellingCount(), 1, p + ": Kh4: only the king travels");
+        Settle();
+        view.animateMoves = false;
+        CheckLastMove("g3", "h4", p + ": Kh4");
+        CheckDrawnAt(view.lastMoveMark.transform, "g3", p + ": Kh4's mark");
+        // The hint: the capture mark on the queen, for everyone.
+        CheckInt(board.PuzzleHintAs(localName), ChessBoard.InputAccepted, p + ": hint");
+        Redraw();
+        CheckTargets("xe3", p + ": hint");
+        CheckDrawnAt(view.targetHighlights[Sq("e3")].transform, "e3", p + ": hint");
+        // The shown move: a line from the queen to f4.
+        CheckInt(board.PuzzleShowMoveAs(localName), ChessBoard.InputAccepted, p + ": shown move");
+        Redraw();
+        CheckShownMove("e3", "f4", p + ": shown move");
+        // Qf4+ by clicks: the queen's square and target are where they're drawn.
+        ClickPiece("e3");
+        CheckInt(view.selectedObject, view.squareObject[Sq("e3")], p + ": Qf4+: the queen selected");
+        view._Refresh();
+        CheckLifted(view.selectedObject, "e3", p + ": Qf4+: the queen");
+        CheckDrawnAt(view.squareTargets[Sq("f4")].transform, "f4", p + ": Qf4+: the f4 target");
+        CheckDrawnAt(view.squareTargets[Sq("e3")].transform, "e3", p + ": Qf4+: the e3 target");
+        ClickSquare("f4");
+        CheckInt(board.moveCount, 2, p + ": Qf4+ clicked: played");
+        CheckInt(board.lastChange, ChessBoard.ChangePuzzleMove, p + ": Qf4+ clicked: a puzzle move");
+        Redraw();
+        CheckView(p + ": Qf4+");
+        CheckTargets("", p + ": Qf4+: the hint gone");
+        CheckShownMove("", "", p + ": Qf4+: the shown move gone");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, p + ": g4 played");
+        Redraw();
+        CheckView(p + ": g4");
+        // Qxg4# by a drop over g4 as drawn.
+        view._SetInputStyle(ChessBoardView.InputPickups);
+        CheckInt(ViewDrop("f4", Over("g4")), ChessBoard.InputAccepted, p + ": Qxg4#: picked up");
+        CheckDropped(4, ChessBoard.ChangePuzzleMove, p + ": Qxg4# dropped");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, p + ": ctYLN solved");
+        Check(view.turned, p + ": still turned once solved", "not turned");
+        CheckTurnedPlaces(true, p + ": ctYLN solved");
+
+        // White's seat, solving as White: turned back.
+        CheckInt(board.LoadPuzzleAs(localName, "zICI2", PromotionPuzzleFen,
+            PuzzleMoves(PromotionPuzzleFen, PromotionPuzzleUci), 1500, "advancedPawn", ""), ChessBoard.InputAccepted,
+            p + ": zICI2 loaded");
+        Redraw();
+        Check(!board.ViewTurned() && !view.turned, p + ": zICI2 from White's seat: not turned", "turned");
+        CheckTurnedPlaces(false, p + ": zICI2 not turned");
+        CheckView(p + ": zICI2 not turned");
+        CheckProbe(false, p + ": zICI2 not turned");
+        CheckDrawnAt(view.squareTargets[Sq("a1")].transform, "a1", p + ": zICI2 not turned: the a1 target");
+        CheckDrawnAt(view.targetHighlights[Sq("h8")].transform, "h8", p + ": zICI2 not turned: the h8 mark");
+
+        // Black's seat, solving as White: turned, with the promotion's ghosts.
+        view._SetInputStyle(ChessBoardView.InputClicks);
+        PuzzleSessionHere(ChessRules.Black, p + ": Black's seat");
+        CheckInt(board.LoadPuzzleAs(localName, "zICI2", PromotionPuzzleFen,
+            PuzzleMoves(PromotionPuzzleFen, PromotionPuzzleUci), 1500, "advancedPawn", ""), ChessBoard.InputAccepted,
+            p + ": zICI2 from Black's seat loaded");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, p + ": ...Rd2 played");
+        Redraw();
+        Check(view.turned, p + ": zICI2 from Black's seat: turned", "not turned");
+        CheckTurnedPlaces(true, p + ": zICI2 turned");
+        CheckView(p + ": zICI2 turned");
+        ClickPiece("h7");
+        ClickSquare("h8");
+        CheckTurnedGhosts("h8", p + ": h8=Q");
+        ClickGhost(ChessRules.Queen, p + ": h8=Q: the queen chosen");
+        CheckInt(board.moveCount, 2, p + ": h8=Q played");
+        Redraw();
+        CheckView(p + ": h8=Q");
+        CheckTurnedPlaces(true, p + ": h8=Q");
+
+        // Black's seat, solving as Black: not turned.
+        PuzzleSessionHere(ChessRules.Black, p + ": Black's seat again");
+        CheckInt(board.LoadPuzzleAs(localName, "ctYLN", BlackPuzzleFen, PuzzleMoves(BlackPuzzleFen, BlackPuzzleUci),
+            1500, "mate mateIn2", ""), ChessBoard.InputAccepted, p + ": ctYLN from Black's seat loaded");
+        Redraw();
+        Check(!view.turned, p + ": ctYLN from Black's seat: not turned", "turned");
+        CheckTurnedPlaces(false, p + ": ctYLN from Black's seat");
+
+        // Turned again, then the board cleared: back home.
+        PuzzleSessionHere(ChessRules.White, p + ": White's seat again");
+        board.LoadPuzzleAs(localName, "ctYLN", BlackPuzzleFen, PuzzleMoves(BlackPuzzleFen, BlackPuzzleUci), 1500,
+            "mate mateIn2", "");
+        Redraw();
+        Check(view.turned, p + ": turned again", "not turned");
+        board._ClearState();
+        Redraw();
+        Check(!view.turned, p + ": cleared: not turned", "turned");
+        CheckView(p + ": cleared");
+        CheckProbe(false, p + ": cleared");
+        CheckDrawnAt(view.squareTargets[Sq("c2")].transform, "c2", p + ": cleared: the c2 target");
+
+        view.turnWithBoard = savedTurning;
+        Destroy(probe);
+        view._SetInputStyle(savedStyle);
+    }
+
+    // A cleared board with the local player in the seat of color, Puzzle chosen and the session started.
+    void PuzzleSessionHere(int color, string name) {
+        board._ClearState();
+        Unforce();
+        CheckInt(board.JoinAs(color, localName), ChessBoard.InputAccepted, name + ": joined");
+        CheckInt(board.SetModeAs(localName, ChessGame.ModePuzzle), ChessBoard.InputAccepted, name + ": Puzzle chosen");
+        CheckInt(board.StartPuzzleAs(localName), ChessBoard.InputAccepted, name + ": started");
+        Redraw();
+    }
+
+    int[] PuzzleMoves(string fen, string uci) {
+        int[] solution;
+        int color;
+        if (!ChessPuzzleData._ConvertMoves(fen, uci, out solution, out color)) return new int[0];
+        return solution;
+    }
+
+    // Where square is drawn (the view's local space), worked out here: unturned, files a to h along +x and ranks 1 to
+    // 8 along +z; turned, at its point reflection through the board's centre.
+    Vector3 DrawnSquare(string square, bool turned) {
+        int s = Sq(square);
+        Vector3 unturned = new Vector3((ChessRules.FileOf(s) - 3.5f) * view.squareSize, 0,
+            (ChessRules.RankOf(s) - 3.5f) * view.squareSize);
+        return turned ? new Vector3(-unturned.x, 0, -unturned.z) : unturned;
+    }
+
+    // Whether obj (a mark, a target) stands over square as drawn now, whatever its height.
+    void CheckDrawnAt(Transform obj, string square, string name) {
+        Vector3 want = DrawnSquare(square, view.turned);
+        Vector3 have = obj.localPosition;
+        Check(Mathf.Abs(have.x - want.x) < 1e-4f && Mathf.Abs(have.z - want.z) < 1e-4f,
+            name + ": over " + square + " as drawn", "at " + have.ToString("F3") + ", expected over "
+            + want.ToString("F3"));
+    }
+
+    // Whether every piece on the board stands at its square as drawn (turned or not), moved by its template's offset
+    // turned with it, and is turned as its template is, half round more while turned.
+    void CheckTurnedPlaces(bool turned, string name) {
+        Quaternion half = turned ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
+        int wrong = 0;
+        string details = "";
+        for (int square = 0; square < 64; square++) {
+            int obj = view.squareObject[square];
+            if (obj == ChessBoardView.NoObject) continue;
+            int color = view._ObjectColor(obj);
+            int type = view.objectType[obj];
+            ChessPieceSet set = view._AppliedPieceSet(color);
+            if (!Utilities.IsValid(set)) continue;
+            Vector3 want = DrawnSquare(SquareText(square), turned) + half * WornOffset(set, color, type, false);
+            Quaternion turn = half * WornTurn(set, color, type, false);
+            Transform t = view.pieces[obj];
+            string error = "";
+            if ((t.localPosition - want).sqrMagnitude > 1e-8f) {
+                error = "at " + t.localPosition.ToString("F3") + ", not " + want.ToString("F3");
+            } else if (Quaternion.Angle(t.localRotation, turn) > 0.1f) {
+                error = "turned " + t.localRotation.eulerAngles.ToString("F1");
+            }
+            if (error.Length > 0 && wrong++ < 3) details += SquareText(square) + ": " + error + "; ";
+        }
+        Check(wrong == 0, name + ": every piece " + (turned ? "at its turned place" : "in its place"),
+            wrong + " wrong: " + details);
+    }
+
+    // Whether the turnWithBoard probe is turned half round about the view's vertical axis through its origin, or home.
+    void CheckProbe(bool turned, string name) {
+        Transform t = view.turnWithBoard[1];
+        Quaternion around = turned ? Quaternion.AngleAxis(180, view.transform.up) : Quaternion.identity;
+        Vector3 centre = view.transform.position;
+        Vector3 want = centre + around * (ProbeHome() - centre);
+        Quaternion turn = around * ProbeHomeTurn();
+        Check((t.position - want).sqrMagnitude < 1e-8f && Quaternion.Angle(t.rotation, turn) < 0.1f,
+            name + ": the turnWithBoard object " + (turned ? "turned" : "home"), "at " + t.position.ToString("F3")
+            + " turned " + t.rotation.eulerAngles.ToString("F1") + ", expected " + want.ToString("F3") + " turned "
+            + turn.eulerAngles.ToString("F1"));
+    }
+
+    Vector3 ProbeHome() {
+        return view.transform.TransformPoint(new Vector3(0.3f, 0.02f, -0.25f));
+    }
+
+    Quaternion ProbeHomeTurn() {
+        return view.transform.rotation * Quaternion.Euler(0, 30, 0);
+    }
+
+    // Whether the shown-move line runs from from to to as drawn ("" "" for hidden).
+    void CheckShownMove(string from, string to, string name) {
+        GameObject line = view.shownMoveLine;
+        if (!Utilities.IsValid(line)) {
+            Check(false, name + ": shown move", "no line");
+            return;
+        }
+        bool want = from.Length > 0;
+        if (!want) {
+            Check(!line.activeSelf, name + ": no shown move", "the line shows");
+            return;
+        }
+        Transform t = line.transform;
+        Vector3 end = t.localPosition + t.localRotation * new Vector3(0, 0, t.localScale.z);
+        Vector3 start = DrawnSquare(from, view.turned);
+        Vector3 finish = DrawnSquare(to, view.turned);
+        Check(line.activeSelf && (t.localPosition - start).sqrMagnitude < 1e-8f && (end - finish).sqrMagnitude < 1e-8f,
+            name + ": the shown move " + from + " " + to, "shown " + line.activeSelf + " from "
+            + t.localPosition.ToString("F3") + " to " + end.ToString("F3"));
+    }
+
+    // While turned, the promotion ghosts float over square as drawn, knight to queen from left to right as the
+    // promoting side sees it from its end (the other end of the board than usual), each turned half round more than
+    // its template.
+    void CheckTurnedGhosts(string square, string name) {
+        Check(view.promotionObject != ChessBoardView.NoObject, name + ": a promotion waits", "none");
+        if (view.promotionObject == ChessBoardView.NoObject || !view._AreGhostsShown()) {
+            Check(false, name + ": the ghosts shown", "hidden");
+            return;
+        }
+        int color = view._ObjectColor(view.promotionObject);
+        ChessPieceSet set = view._AppliedPieceSet(color);
+        Vector3 middle = DrawnSquare(square, view.turned);
+        float limit = ChessBoardView.GhostMaxOffset * view.squareSize;
+        middle.x = Mathf.Clamp(middle.x, -limit, limit);
+        // The promoting player's right: +x from White's end (White unturned, Black turned), -x from Black's.
+        bool rightIsPlusX = (color == ChessRules.White) != view.turned;
+        int wrong = 0;
+        string details = "";
+        for (int ghost = 0; ghost < ChessBoardView.GhostCount; ghost++) {
+            int type = ChessBoardView._GhostType(ghost);
+            Transform t = view.promotionGhosts[ghost].transform;
+            Quaternion half = view.turned ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
+            float along = (ghost - 1.5f) * ChessBoardView.GhostSpacing * view.squareSize;
+            Vector3 want = middle + new Vector3(rightIsPlusX ? along : -along,
+                ChessBoardView.GhostHeight * view.squareSize, 0) + half * WornOffset(set, color, type, true);
+            string error = "";
+            if ((t.localPosition - want).sqrMagnitude > 1e-8f) {
+                error = "at " + t.localPosition.ToString("F3") + ", not " + want.ToString("F3");
+            } else if (Quaternion.Angle(t.localRotation, half * WornTurn(set, color, type, true)) > 0.1f) {
+                error = "turned " + t.localRotation.eulerAngles.ToString("F1");
+            }
+            if (error.Length > 0 && wrong++ < 3) details += ChessPieceSet._TypeName(type) + ": " + error + "; ";
+        }
+        Check(wrong == 0, name + ": the ghosts over " + square + " as drawn, in order from the player's end",
+            wrong + " wrong: " + details);
     }
 
     // ---- 13.5: the UI's text in a language file ----

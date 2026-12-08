@@ -266,6 +266,7 @@ public class Board2DTest : ChessTest {
         RunNotationLaterChecks();
         RunLongGameCheck();
         RunHolderChecks();
+        RunPuzzleTurnChecks();
         ResetBoth();
         view.synced = savedSynced;
         view.Show(0);
@@ -1157,5 +1158,74 @@ public class Board2DTest : ChessTest {
 
     int Sq(string name) {
         return ChessRules.ParseSquare(name);
+    }
+
+    // ---- 16.8: turned in puzzle mode ----
+
+    // Lichess puzzle ctYLN, solved as Black (Kh4 Qf4+ g4 Qxg4#), and zICI2, solved as White (as in BoardTest).
+    const string BlackPuzzleFen = "1rb3k1/pp2Q2p/6p1/2pp2N1/2P1B3/4q1K1/P1P3PP/R6R w - - 3 20";
+    const string BlackPuzzleUci = "g3h4 e3f4 g2g4 f4g4";
+    const string WhitePuzzleFen = "3r4/p6P/8/2p5/2B1pk2/5p2/PPP3r1/2K2R2 b - - 0 53";
+    const string WhitePuzzleUci = "d8d2 h7h8q d2c2 c1b1";
+
+    // The first board in a puzzle session with Ana in White's seat: solving as Black, the view draws the board
+    // turned (h8 at the bottom left, each image showing its square's point reflection); solving as White, not.
+    void RunPuzzleTurnChecks() {
+        string p = "puzzle";
+        ResetBoth();
+        view.Show(0);
+        CheckInt(first.JoinAs(ChessRules.White, Ana), ChessBoard.InputAccepted, p + ": Ana joins");
+        first.gameSettings &= ~(ChessArbiter.SettingModeForced | ChessArbiter.SettingClockForced);
+        CheckInt(first.SetModeAs(Ana, ChessGame.ModePuzzle), ChessBoard.InputAccepted, p + ": Puzzle chosen");
+        CheckInt(first.StartPuzzleAs(Ana), ChessBoard.InputAccepted, p + ": started");
+        CheckInt(first.LoadPuzzleAs(Ana, "ctYLN", BlackPuzzleFen, PuzzleMoves(BlackPuzzleFen, BlackPuzzleUci), 1500,
+            "mate", ""), ChessBoard.InputAccepted, p + ": ctYLN loaded");
+        CheckInt(first._PlayPuzzleReply(), ChessBoard.InputAccepted, p + ": Kh4 played");
+        view._Refresh();
+        Check(view._IsTurned(), p + ": ctYLN from White's seat: turned", "not turned");
+        CheckInt(view._DrawnSquare(0), Sq("h8"), p + ": turned: h8 at the bottom left");
+        CheckDrawn(p + ": ctYLN turned");
+        CheckInt(first.LoadPuzzleAs(Ana, "zICI2", WhitePuzzleFen, PuzzleMoves(WhitePuzzleFen, WhitePuzzleUci), 1500,
+            "advancedPawn", ""), ChessBoard.InputAccepted, p + ": zICI2 loaded");
+        view._Refresh();
+        Check(!view._IsTurned(), p + ": zICI2 from White's seat: not turned", "turned");
+        CheckInt(view._DrawnSquare(0), Sq("a1"), p + ": not turned: a1 at the bottom left");
+        CheckDrawn(p + ": zICI2 not turned");
+        ResetBoth();
+        view._Refresh();
+        Check(!view._IsTurned(), p + ": reset: not turned", "turned");
+    }
+
+    int[] PuzzleMoves(string fen, string uci) {
+        int[] solution;
+        int color;
+        if (!ChessPuzzleData._ConvertMoves(fen, uci, out solution, out color)) return new int[0];
+        return solution;
+    }
+
+    // Each piece image against the piece on the square it draws (the board's game, the view on its latest position):
+    // turned, image i draws square 63 - i.
+    void CheckDrawn(string name) {
+        ChessBoard board = view.ShownBoard();
+        bool turned = view._IsTurned();
+        int wrong = 0;
+        string details = "";
+        for (int index = 0; index < 64; index++) {
+            int square = turned ? 63 - index : index;
+            int piece = board.board[square];
+            Image image = view.pieceImages[index];
+            Sprite sprite = view._PieceSprite(piece);
+            if (view._DrawnSquare(index) != square) {
+                if (wrong++ < 3) {
+                    details += "image " + index + " draws " + ChessRules.SquareName(view._DrawnSquare(index)) + "; ";
+                }
+            } else if (image.enabled != (piece != ChessRules.Empty) || (image.enabled && image.sprite != sprite)) {
+                if (wrong++ < 3) {
+                    details += "image " + index + " (" + ChessRules.SquareName(square) + ") shows "
+                        + (image.enabled && image.sprite != null ? image.sprite.name : "nothing") + "; ";
+                }
+            }
+        }
+        Check(wrong == 0, name + ": each image draws its square's piece", wrong + " wrong: " + details);
     }
 }

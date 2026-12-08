@@ -106,6 +106,8 @@ namespace SiggiChessBoard {
         // The position shown: built from the board's game for viewPly.
         byte[] position = new byte[64];
         int[] positionState = new int[ChessPosition.StateLength];
+        // Whether the board is drawn turned half round (step 16.8, as the board's 3D view in puzzle mode).
+        bool turned;
         // Drawn on the frame after a change, as the other views are; the status lines also as the clocks run.
         bool dirty;
         float nextStatusUpdate;
@@ -655,34 +657,48 @@ namespace SiggiChessBoard {
                 for (int square = 0; square < 64; square++) position[square] = ChessRules.Empty;
             }
             ChessUtil._SetText(boardLabel, valid ? ChessBoardUI._BoardText(_GameTexts(), board.boardNumber) : "");
+            turned = valid && board.ViewTurned();
             DrawSquares(valid && viewPly > 0 ? board.moveHistory[viewPly - 1] : 0);
             UpdateStepButtons(valid, count);
             UpdateMoveList(board, valid);
             _UpdateStatus();
         }
 
+        // Whether the board is drawn turned half round (step 16.8: ChessBoard.ViewTurned, in puzzle mode), with h8 at
+        // the bottom left. For tests too.
+        public bool _IsTurned() {
+            return turned;
+        }
+
+        // The square drawn on the image at index (squareImages and pieceImages, a1 = 0 at the bottom left): that
+        // square, or its point reflection through the board's centre while turned. For tests too.
+        public int _DrawnSquare(int index) {
+            return turned ? 63 - index : index;
+        }
+
         void DrawSquares(int last) {
             int lastFrom = last == 0 ? -1 : (last >> ChessRules.MoveFromShift) & ChessRules.MoveSquareMask;
             int lastTo = last == 0 ? -1 : (last >> ChessRules.MoveToShift) & ChessRules.MoveSquareMask;
             int checks = PositionChecks();
-            for (int square = 0; square < 64; square++) {
+            for (int index = 0; index < 64; index++) {
+                int square = _DrawnSquare(index);
                 int piece = position[square];
-                if (pieceImages != null && square < pieceImages.Length) {
-                    Image image = pieceImages[square];
+                if (pieceImages != null && index < pieceImages.Length) {
+                    Image image = pieceImages[index];
                     if (Utilities.IsValid(image)) {
                         Sprite sprite = _PieceSprite(piece);
                         image.sprite = sprite;
                         image.enabled = sprite != null;
                     }
                 }
-                if (squareImages != null && square < squareImages.Length && Utilities.IsValid(squareImages[square])) {
+                if (squareImages != null && index < squareImages.Length && Utilities.IsValid(squareImages[index])) {
                     bool light = (ChessRules.FileOf(square) + ChessRules.RankOf(square)) % 2 == 1;
                     Color color = light ? lightSquare : darkSquare;
                     if (square == lastFrom || square == lastTo) color = Color.Lerp(color, lastMoveTint, 0.6f);
                     for (int i = 0; i < checks; i++) {
                         if (kings[i] == square) color = checkTint;
                     }
-                    squareImages[square].color = color;
+                    squareImages[index].color = color;
                 }
             }
         }

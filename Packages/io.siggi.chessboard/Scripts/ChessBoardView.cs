@@ -86,6 +86,28 @@ namespace SiggiChessBoard {
         // can have more. The prefab has CheckLineCount.
         public GameObject[] checkLines = new GameObject[0];
         public const int CheckLineCount = 16;
+        // Puzzle mode's shown move (step 16.8, docs/puzzles.md#solving): while Show Next Move shows it
+        // (ChessBoard.PuzzleShownMove), a line like lastMoveLine, in its colour, from the piece to move to its target.
+        // Left empty (as in the prefab), Start makes it as a copy of lastMoveLine beside it.
+        [Tooltip("The line showing a puzzle's next move. Left empty: a copy of the last-move line is made on Start.")]
+        public GameObject shownMoveLine;
+        // Puzzle mode's orientation (step 16.8, docs/puzzles.md#orientation): while the board says so
+        // (ChessBoard.ViewTurned), everything the view places is drawn turned half round about the view's vertical
+        // axis (each square at its point reflection through the board's centre, each piece turned half round), and
+        // so are the objects listed here, each about the view's vertical axis through its origin: a board model with
+        // file letters and rank numbers, for instance. The package's own model has no markings, so the prefab lists
+        // none.
+        [Tooltip("Objects turned half round with the board when a puzzle is solved from the other side (a board model "
+            + "with letters and numbers on it). The prefab's board needs none.")]
+        public Transform[] turnWithBoard = new Transform[0];
+        // Whether the view is drawn turned now (ChessBoard.ViewTurned at the last Refresh).
+        [NonSerialized] public bool turned;
+        // Where each square's click target and legal-target mark stands unturned (as the prefab has them, read on
+        // Start), so they can be put at their turned places and back.
+        Vector3[] squareTargetHomes = new Vector3[64];
+        Quaternion[] squareTargetHomeTurns = new Quaternion[64];
+        Vector3[] highlightHomes = new Vector3[64];
+        Quaternion[] highlightHomeTurns = new Quaternion[64];
         public GameObject[] targetHighlights = new GameObject[64];
         // The legal-target marks' look (step 12.5): each is a diamond as wide as its square, given targetMaterial
         // (yellow) and scaled down to SmallMarkScale on an empty square (MarkMove), targetMaterial at full size on a
@@ -306,6 +328,13 @@ namespace SiggiChessBoard {
                 objectPlace[i] = NoPlace;
                 placedSquare[i] = NeverPlaced;
             }
+            RecordSquareHomes();
+            if (!Utilities.IsValid(shownMoveLine) && Utilities.IsValid(lastMoveLine)) {
+                shownMoveLine = Instantiate(lastMoveLine);
+                shownMoveLine.name = "Shown Move Line";
+                shownMoveLine.transform.SetParent(lastMoveLine.transform.parent, false);
+                shownMoveLine.SetActive(false);
+            }
             if (Utilities.IsValid(i18n)) i18n.AddLanguageChangeListener(this);
             SetHoverTexts();
             VRCPlayerApi local = Networking.LocalPlayer;
@@ -353,6 +382,8 @@ namespace SiggiChessBoard {
             if (lineProblem.Length > 0) return lineProblem;
             string markProblem = Utilities.IsValid(lastMoveMark) ? ParentProblem(lastMoveMark.transform) : "";
             if (markProblem.Length > 0) return markProblem;
+            string shownProblem = Utilities.IsValid(shownMoveLine) ? ParentProblem(shownMoveLine.transform) : "";
+            if (shownProblem.Length > 0) return shownProblem;
             for (int i = 0; i < checkLines.Length; i++) {
                 string problem = Utilities.IsValid(checkLines[i]) ? ParentProblem(checkLines[i].transform) : "";
                 if (problem.Length > 0) return problem;
@@ -538,11 +569,11 @@ namespace SiggiChessBoard {
         }
 
         // How far obj's origin stands from its square's centre (or its place beside the board), in the view's local
-        // space: its template's position.
+        // space: its template's position, turned half round while the view is (step 16.8).
         public Vector3 _PieceOffset(int obj) {
             int type = objectType[obj];
             if (type == ChessRules.NoPieceType || !hasSet[_ObjectColor(obj)]) return Vector3.zero;
-            return setOffsets[_TemplateIndex(_ObjectColor(obj), type)];
+            return Turn(setOffsets[_TemplateIndex(_ObjectColor(obj), type)]);
         }
 
         // The point of obj that stands on its square's centre (world space): where a drop is read from, following the
@@ -585,7 +616,8 @@ namespace SiggiChessBoard {
             if (mappingStale) return;
             bool replay = board.replayMode;
             bool oneOn;
-            if (change == ChessBoard.ChangeMove) {
+            // A puzzle's move (step 16.8: the player's or the opponent's) is a game move too, so it travels as one.
+            if (change == ChessBoard.ChangeMove || change == ChessBoard.ChangePuzzleMove) {
                 oneOn = !replay && !shownReplay && board.moveCount == shownPly + 1;
             } else if (change == ChessBoard.ChangeReplayStep) {
                 oneOn = replay && shownReplay && !shownCustom && !board.replayCustom
@@ -620,6 +652,8 @@ namespace SiggiChessBoard {
             // empty.
             board.CapturedPieces(capturedTypes, capturedCounts);
             CollectPlaceTargets();
+            // Turning (or turning back) puts everything in its new place at once.
+            bool turnChanged = UpdateTurn();
             Reconcile(shown);
             shownReplay = replay;
             shownPly = replay ? board.replayIndex : board.moveCount;
@@ -634,7 +668,7 @@ namespace SiggiChessBoard {
             CheckSelection();
             AssignPlaces();
             if (selectedObject != NoObject) FindTargets(selectedFrom, selectedInReplay, selectedTargets, selectedMarks);
-            bool animate = PlacingAnimates();
+            bool animate = PlacingAnimates() && !turnChanged;
             UpdateFalls(animate);
             PlaceObjects(animate);
             _UpdatePickupable();
@@ -642,6 +676,7 @@ namespace SiggiChessBoard {
             if (heldObject != NoObject) FindTargets(heldFrom, replay, heldTargets, heldMarks);
             _UpdateLiftedMarks();
             _UpdateLastMoveHighlight();
+            _UpdateShownMove();
             _UpdateCheckLines();
             _UpdatePromotionGhosts();
             _UpdateBlocker();
@@ -655,20 +690,23 @@ namespace SiggiChessBoard {
         // Whether a change has a sound (ChessUtil._NoteSound): a move, a replay step or a free move.
         static bool MakesSound(int change) {
             return change == ChessBoard.ChangeMove || change == ChessBoard.ChangeReplayStep
-                || change == ChessBoard.ChangeFreeMove;
+                || change == ChessBoard.ChangeFreeMove || change == ChessBoard.ChangePuzzleMove;
         }
 
         // The move sound for change, placed with the position shown now holding pieceCount pieces and shownChecks
         // checks: for a move or a replay step, the sound of the move that led to the position (checkSound when it
         // checks, then promoteSound for a promotion, captureSound, moveSound), none at the start; for a free move,
         // checkSound when a king is in check, captureSound when it took a piece, moveSound otherwise. None for any
-        // other change. Public for tests.
+        // other change. A puzzle's move (step 16.8) sounds as a game's. Public for tests.
         public AudioClip _ChangeSound(int change, int pieceCount) {
             if (change == ChessBoard.ChangeFreeMove) {
                 if (shownChecks > 0) return checkSound;
                 return pieceCount < shownPieceCount ? captureSound : moveSound;
             }
-            if (change != ChessBoard.ChangeMove && change != ChessBoard.ChangeReplayStep) return null;
+            if (change != ChessBoard.ChangeMove && change != ChessBoard.ChangeReplayStep
+                && change != ChessBoard.ChangePuzzleMove) {
+                return null;
+            }
             int move = board.LastMove();
             if (move == 0) return null;
             if (shownChecks > 0) return checkSound;
@@ -838,14 +876,15 @@ namespace SiggiChessBoard {
         // Where a ghost's base floats while a promotion waits (local space): in a row over the promotion square's
         // rank, GhostHeight squares up, GhostSpacing squares apart, its middle over the promotion square but no further
         // off the board's centre than GhostMaxOffset; knight to queen from left to right as the promoting side sees it
-        // (from White's end along +x, from Black's along -x). Its template's offset is added to this.
+        // (from White's end along +x, from Black's along -x; the other way round while turned, step 16.8, since the
+        // promoting side then plays from the other end). Its template's offset is added to this.
         public Vector3 _GhostPosition(int ghost) {
             if (promotionObject == NoObject || promotionTo == ChessRules.NoSquare) return Vector3.zero;
             Vector3 position = _SquarePosition(promotionTo);
             float limit = GhostMaxOffset * squareSize;
             position.x = Mathf.Clamp(position.x, -limit, limit);
             float along = (ghost - (GhostCount - 1) * 0.5f) * GhostSpacing * squareSize;
-            position.x += _ObjectColor(promotionObject) == ChessRules.White ? along : -along;
+            position.x += (_ObjectColor(promotionObject) == ChessRules.White) != turned ? along : -along;
             position.y = GhostHeight * squareSize;
             return position;
         }
@@ -866,8 +905,8 @@ namespace SiggiChessBoard {
                     int index = _GhostIndex(color, ghost);
                     Transform t = ghostObject.transform;
                     if (dress) DressGhost(ghostObject, index);
-                    t.localPosition = _GhostPosition(ghost) + ghostOffsets[index];
-                    t.localRotation = ghostRotations[index];
+                    t.localPosition = _GhostPosition(ghost) + Turn(ghostOffsets[index]);
+                    t.localRotation = TurnRotation() * ghostRotations[index];
                 }
                 if (ghostObject.activeSelf != shown) ghostObject.SetActive(shown);
             }
@@ -933,6 +972,14 @@ namespace SiggiChessBoard {
             if (Utilities.IsValid(lastMoveLine)) _PlaceLine(lastMoveLine, from, to);
         }
 
+        // Shows puzzle mode's shown move (step 16.8, ChessBoard.PuzzleShownMove) as a line from the piece to move to
+        // where it goes (a castle's as the last-move line shows one), hidden when none shows. Called on every Refresh.
+        public void _UpdateShownMove() {
+            if (!Utilities.IsValid(shownMoveLine)) return;
+            int move = Utilities.IsValid(board) ? board.PuzzleShownMove() : 0;
+            _PlaceLine(shownMoveLine, _LastMoveSquare(move, 0), _LastMoveSquare(move, 1));
+        }
+
         // Shows a line (a bar one local unit long along its +z, as lastMoveLine) from square from to square to: stood
         // on from, turned towards to and stretched to reach it. Hidden for NoSquare, or when both are one square.
         public void _PlaceLine(GameObject lineObject, int from, int to) {
@@ -961,16 +1008,20 @@ namespace SiggiChessBoard {
         }
 
         // Marks the held or selected piece's legal targets (heldMarks or selectedMarks), each with its look; none in
-        // replay, where every square is one, and none with nothing lifted. Called on every lift change.
+        // replay, where every square is one, and none with nothing lifted. A puzzle's hint (step 16.8,
+        // ChessBoard.PuzzleHintSquare) marks the piece to move with the capture mark, for everyone. Called on every
+        // lift change and Refresh.
         public void _UpdateTargetHighlights() {
             int[] marks = null;
             if (heldObject != NoObject) marks = heldMarks;
             else if (selectedObject != NoObject) marks = selectedMarks;
             bool replay = !Utilities.IsValid(board) || board.replayMode;
+            int hint = Utilities.IsValid(board) ? board.PuzzleHintSquare() : ChessRules.NoSquare;
             for (int square = 0; square < 64 && square < targetHighlights.Length; square++) {
                 GameObject highlight = targetHighlights[square];
                 if (!Utilities.IsValid(highlight)) continue;
                 int mark = marks != null && !replay ? marks[square] : MarkNone;
+                if (mark == MarkNone && square == hint) mark = MarkCapture;
                 bool shown = mark != MarkNone;
                 if (shown) StyleTargetMark(highlight, mark);
                 if (highlight.activeSelf != shown) highlight.SetActive(shown);
@@ -1017,9 +1068,9 @@ namespace SiggiChessBoard {
         }
 
         // The square under a point (world space) on the playing surface, by where it is over the board whatever its
-        // height; NoSquare outside the board.
+        // height, as drawn (turned too, step 16.8); NoSquare outside the board.
         public int _DropSquare(Vector3 position) {
-            Vector3 local = transform.InverseTransformPoint(position);
+            Vector3 local = Turn(transform.InverseTransformPoint(position));
             int file = Mathf.FloorToInt(local.x / squareSize + 4);
             int rank = Mathf.FloorToInt(local.z / squareSize + 4);
             if (file < 0 || file > 7 || rank < 0 || rank > 7) return ChessRules.NoSquare;
@@ -1493,11 +1544,12 @@ namespace SiggiChessBoard {
             return place != NoPlace && place < placeTargetCounts[_ObjectColor(obj)];
         }
 
-        // Where a captured place stands in the view's local space (its target's world position brought into it).
+        // Where a captured place stands in the view's local space (its target's world position brought into it), turned
+        // about the board's centre while the view is (step 16.8).
         public Vector3 _CapturedPlacePosition(int color, int place) {
             Transform target = placeTargets[color * MaxCaptured + place];
             if (!Utilities.IsValid(target)) return Vector3.zero;
-            return transform.InverseTransformPoint(target.position);
+            return Turn(transform.InverseTransformPoint(target.position));
         }
 
         void Unmap(int square) {
@@ -1585,10 +1637,12 @@ namespace SiggiChessBoard {
         }
 
         // Whether a change may animate the pieces it moves: anything but a reset, a load, entering, leaving or
-        // continuing replay (whose pieces jump to another position), and nothing yet.
+        // continuing replay (whose pieces jump to another position), a puzzle loaded or skipped (step 16.8), and nothing
+        // yet.
         public static bool _ChangeAnimates(int change) {
             return change != ChessBoard.ChangeNone && change != ChessBoard.ChangeReset
                 && change != ChessBoard.ChangeLoaded && change != ChessBoard.ChangeContinued
+                && change != ChessBoard.ChangePuzzle
                 && change != ChessBoard.ChangeEnteredReplay && change != ChessBoard.ChangeLeftReplay;
         }
 
@@ -1702,7 +1756,7 @@ namespace SiggiChessBoard {
             float amount = fallAmount[obj];
             int square = objectSquare[obj];
             if (amount <= 0 || square == ChessRules.NoSquare) return Quaternion.identity;
-            Quaternion lying = Quaternion.FromToRotation(Vector3.up, _FallDirection(square));
+            Quaternion lying = Quaternion.FromToRotation(Vector3.up, Turn(_FallDirection(square)));
             return Quaternion.Slerp(Quaternion.identity, lying, amount * amount);
         }
 
@@ -1735,7 +1789,7 @@ namespace SiggiChessBoard {
             for (int corner = 0; corner < 8; corner++) {
                 Vector3 local = center + new Vector3((corner & 1) == 0 ? -extents.x : extents.x,
                     (corner & 2) == 0 ? -extents.y : extents.y, (corner & 4) == 0 ? -extents.z : extents.z);
-                Vector3 point = offset + rotation * Vector3.Scale(scale, local);
+                Vector3 point = Turn(offset + rotation * Vector3.Scale(scale, local));
                 standing = Mathf.Min(standing, point.y);
                 tipped = Mathf.Min(tipped, (tip * point).y);
             }
@@ -1748,7 +1802,7 @@ namespace SiggiChessBoard {
             if (type == ChessRules.NoPieceType || !hasSet[_ObjectColor(obj)]) {
                 return Utilities.IsValid(pieces[obj]) ? pieces[obj].localRotation : Quaternion.identity;
             }
-            return _FallTip(obj) * setRotations[_TemplateIndex(_ObjectColor(obj), type)];
+            return _FallTip(obj) * TurnRotation() * setRotations[_TemplateIndex(_ObjectColor(obj), type)];
         }
 
         // Brings obj's model (mesh, materials, size and collider) and turn up to the mapping and the applied set, and
@@ -1774,7 +1828,7 @@ namespace SiggiChessBoard {
                     box.size = mesh.bounds.size;
                 }
             }
-            piece.localRotation = _FallTip(obj) * setRotations[index];
+            piece.localRotation = _FallTip(obj) * TurnRotation() * setRotations[index];
             return _ObjectPlace(obj);
         }
 
@@ -1801,10 +1855,85 @@ namespace SiggiChessBoard {
             return position;
         }
 
-        // The centre of a square on the playing surface, in the view's local space.
+        // The centre of a square on the playing surface, in the view's local space, as drawn: at its point reflection
+        // through the board's centre while the view is turned (step 16.8).
         public Vector3 _SquarePosition(int square) {
+            return Turn(_UnturnedSquarePosition(square));
+        }
+
+        // The centre of a square as the view draws it unturned: files a to h along +x, ranks 1 to 8 along +z.
+        public Vector3 _UnturnedSquarePosition(int square) {
             return new Vector3((ChessRules.FileOf(square) - 3.5f) * squareSize, 0,
                 (ChessRules.RankOf(square) - 3.5f) * squareSize);
+        }
+
+        // ---- Orientation (step 16.8, docs/puzzles.md#orientation) ----
+
+        // A point or direction in the view's local space as drawn: turned half round about the vertical axis through
+        // the board's centre while the view is turned (the same as a point reflection through it on the board's
+        // plane), as it is otherwise. Turning twice gives it back, so it also brings a drawn point to the unturned one.
+        Vector3 Turn(Vector3 v) {
+            return turned ? new Vector3(-v.x, v.y, -v.z) : v;
+        }
+
+        // The half turn about the vertical while the view is turned, none otherwise: put before a piece's own turn.
+        Quaternion TurnRotation() {
+            return turned ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
+        }
+
+        // Reads where each square's click target and legal-target mark stands as the prefab has it (unturned), on
+        // Start.
+        void RecordSquareHomes() {
+            for (int square = 0; square < 64; square++) {
+                ChessSquare target = square < squareTargets.Length ? squareTargets[square] : null;
+                if (Utilities.IsValid(target)) {
+                    squareTargetHomes[square] = target.transform.localPosition;
+                    squareTargetHomeTurns[square] = target.transform.localRotation;
+                }
+                GameObject highlight = square < targetHighlights.Length ? targetHighlights[square] : null;
+                if (Utilities.IsValid(highlight)) {
+                    highlightHomes[square] = highlight.transform.localPosition;
+                    highlightHomeTurns[square] = highlight.transform.localRotation;
+                }
+            }
+        }
+
+        // Brings the view's turn up to the board's (ChessBoard.ViewTurned): when it changes, each square's click
+        // target and legal-target mark goes to its turned place (or back home), and the objects in turnWithBoard turn
+        // half round about the view's vertical axis through its origin. The pieces, lines and ghosts follow from
+        // _SquarePosition and the rest as they're placed. True when it changed.
+        bool UpdateTurn() {
+            bool want = Utilities.IsValid(board) && board.ViewTurned();
+            if (want == turned) return false;
+            turned = want;
+            Quaternion half = TurnRotation();
+            for (int square = 0; square < 64; square++) {
+                ChessSquare target = square < squareTargets.Length ? squareTargets[square] : null;
+                if (Utilities.IsValid(target)) {
+                    Transform t = target.transform;
+                    t.localPosition = Turn(squareTargetHomes[square]);
+                    t.localRotation = half * squareTargetHomeTurns[square];
+                }
+                GameObject highlight = square < targetHighlights.Length ? targetHighlights[square] : null;
+                if (Utilities.IsValid(highlight)) {
+                    Transform t = highlight.transform;
+                    t.localPosition = Turn(highlightHomes[square]);
+                    t.localRotation = half * highlightHomeTurns[square];
+                }
+            }
+            if (turnWithBoard != null) {
+                Quaternion around = Quaternion.AngleAxis(180, transform.up);
+                Vector3 centre = transform.position;
+                for (int i = 0; i < turnWithBoard.Length; i++) {
+                    Transform t = turnWithBoard[i];
+                    if (!Utilities.IsValid(t)) continue;
+                    t.position = centre + around * (t.position - centre);
+                    t.rotation = around * t.rotation;
+                }
+            }
+            // The ghosts float on the other side of their square's rank now.
+            _UpdatePromotionGhosts();
+            return true;
         }
     }
 }

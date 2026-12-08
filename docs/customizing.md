@@ -28,6 +28,8 @@ The view reads nothing from **Board** or **Squares** (nor did it from the **Tabl
 - The pickups' grab range is VRChat's, in metres: a much smaller view packs the pieces closer than a hand can tell apart in VR.
 - Leave the view's groups (**Pieces**, **Square Targets**, **Highlights**) unmoved, unturned and unscaled: the view places their children in its own space. On Start it logs a warning naming the first object whose group isn't (`ChessBoardView.LocalSpaceProblem`).
 
+**A model with markings, and puzzles (step 16.8):** in puzzle mode the view draws the whole board turned half round when the player solves for the colour of the other seat ([Puzzles](puzzles.md#orientation)). Everything the view places turns with it; your model doesn't, unless you list it in the view's **Turn With Board** (`turnWithBoard`, empty in the prefab): each object there is turned half round about the view's vertical axis through its origin while the board is turned, and back after. A model with file letters and rank numbers needs this (list the model, or just the markings); a plain one like the prefab's needs nothing. The objects needn't be children of the view, and nothing else moves them meanwhile.
+
 ## Chess piece sets (steps 12.3, 12.10 and 13.6)
 
 The pieces' models come from **chess piece sets**: a `ChessPieceSet` behaviour on an object holding one template per colour and piece type (pawn, knight, bishop, rook, queen, king), and the promotion pieces (the see-through pieces a promotion is chosen from). Any models will do, whatever way they face, whatever their size, wherever their origin and however many material slots they have: each is set up by moving, turning and scaling its template in the editor, where it can be seen.
