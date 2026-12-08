@@ -10,7 +10,8 @@ using VRC.SDKBase.Editor.BuildPipeline;
 namespace SiggiChessBoard {
     // Wires the placed chess prefabs to each other (PLAN.md 14.11, docs/prefabs.md): fills each empty reference from
     // the one object of its kind in the same scene (a board's and a settings menu's arbiter, a history wall's archive,
-    // the arbiter's archives and Chess Puzzles (16.4: left empty with none), the menu's and a 2D view's boards),
+    // the arbiter's archives (its own nested ones since 16.17, so only an emptied list: with those under it and any
+    // outside every arbiter) and Chess Puzzles (16.4: left empty with none), the menu's and a 2D view's boards),
     // gives each board without a number of its own the next free one, and sets each arbiter's Board Count to its
     // highest board number plus one. Runs when a scene is saved, when Play Mode is entered and before every VRChat
     // build; a reference it can't fill (no candidate, or several) is logged as an error and cancels the build, with a
@@ -122,16 +123,23 @@ namespace SiggiChessBoard {
                 if (arbiter != null) Set(board, "Arbiter", arbiter.gameObject.name, result, () => board.arbiter = arbiter);
             }
 
+            // The arbiter holds its own archives since 16.17, listed in the prefab: nothing to fill unless a world
+            // emptied the list. An archive under another arbiter is that one's, neither listed here nor warned about.
             foreach (ChessArbiter arbiter in arbiters) {
+                List<GameArchive> available = new List<GameArchive>();
+                foreach (GameArchive archive in archives) {
+                    ChessArbiter holder = archive.GetComponentInParent<ChessArbiter>(true);
+                    if (holder == null || holder == arbiter) available.Add(archive);
+                }
                 if (!Empty(arbiter.archives)) {
-                    foreach (GameArchive archive in archives) {
+                    foreach (GameArchive archive in available) {
                         if (System.Array.IndexOf(arbiter.archives, archive) >= 0) continue;
                         result.warnings.Add(PathOf(arbiter.transform) + ": " + PathOf(archive.transform) + " isn't in "
                             + "its Archives, so the boards' games don't reach it. Add it there, or empty Archives to "
                             + "have every archive in the scene listed.");
                     }
-                } else if (archives.Count > 0) {
-                    GameArchive[] all = archives.ToArray();
+                } else if (available.Count > 0) {
+                    GameArchive[] all = available.ToArray();
                     Set(arbiter, "Archives", Names(all), result, () => arbiter.archives = all);
                 }
             }

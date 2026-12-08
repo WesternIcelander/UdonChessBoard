@@ -175,7 +175,7 @@ namespace SiggiChessBoard {
             }
             // The archives and their walls reach the arbiter through this, with no field of their own.
             for (int i = 0; i < archives.Length; i++) {
-                if (Utilities.IsValid(archives[i])) archives[i]._SetArbiter(this);
+                if (ChessUtil._ArchiveInUse(archives[i])) archives[i]._SetArbiter(this);
             }
             // Synced strings must never be null.
             if (pgnEvent == null) pgnEvent = "";
@@ -234,7 +234,7 @@ namespace SiggiChessBoard {
         // Tells every archive, board and settings menu of a change (Change*).
         void TellChanged(int change) {
             for (int i = 0; i < archives.Length; i++) {
-                if (Utilities.IsValid(archives[i])) archives[i]._OnArbiterChanged(change);
+                if (ChessUtil._ArchiveInUse(archives[i])) archives[i]._OnArbiterChanged(change);
             }
             for (int i = 0; i < boards.Length; i++) {
                 if (Utilities.IsValid(boards[i])) boards[i]._OnArbiterChanged(change);

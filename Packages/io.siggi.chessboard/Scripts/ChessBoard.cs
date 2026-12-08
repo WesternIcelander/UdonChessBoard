@@ -1875,7 +1875,7 @@ namespace SiggiChessBoard {
             if (!Utilities.IsValid(arbiter)) return;
             GameArchive[] archives = arbiter.archives;
             for (int i = 0; i < archives.Length; i++) {
-                if (!Utilities.IsValid(archives[i])) continue;
+                if (!ChessUtil._ArchiveInUse(archives[i])) continue;
                 archives[i]._AddGame(gameId, continuedFrom, whitePlayer, blackPlayer, mode, logEnding, logWinner,
                     startFen, baseTime, increment, moveHistory, clockHistory, moveCount, lastLoggedPgn, _PgnEvent(),
                     _PgnSite());
@@ -3003,7 +3003,7 @@ namespace SiggiChessBoard {
             GameArchive[] archives = arbiter.archives;
             for (int i = 0; i < archives.Length; i++) {
                 GameArchive source = archives[i];
-                if (!Utilities.IsValid(source)) continue;
+                if (!ChessUtil._ArchiveInUse(source)) continue;
                 int index = source.IndexOf(archivedGameId);
                 if (index >= 0 && source.HasMovesAt(index)) {
                     return LoadArchivedGameFromAs(name, source, archivedGameId);

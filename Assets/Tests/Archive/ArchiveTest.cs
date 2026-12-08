@@ -95,6 +95,7 @@ public class ArchiveTest : ChessTest {
         if (hasWall) RunLoadChecks();
         if (hasWall) RunPersonalChecks();
         if (hasWall) RunPgnTagChecks();
+        if (hasWall) RunDisabledArchiveChecks();
         RunAddChecks();
         if (hasWall) RunWallAddChecks();
         RunWrapChecks();
@@ -1166,6 +1167,51 @@ public class ArchiveTest : ChessTest {
     }
 
     // The arbiter's tags, the personal archive's keys and the board put back.
+    // ---- Either archive left out (16.17) ----
+
+    const string DisabledGame = "20261015100000-000015";
+    const string DisabledGame2 = "20261016100000-000016";
+
+    // The arbiter's archives are nested in it, and a world without one disables (or deletes) it: a game then reaches
+    // the other only, and loading a game skips the disabled one. The personal archive runs on its test keys.
+    void RunDisabledArchiveChecks() {
+        if (!BoardUsesArchive() || !Utilities.IsValid(personal)) {
+            Check(false, "disabled: board and both archives assigned", "one is missing");
+            return;
+        }
+        int savedCapacity = personal.capacity;
+        string savedPrefix = personal.keyPrefix;
+        personal.capacity = PersonalCapacity;
+        personal.keyPrefix = PersonalTestPrefix;
+        personal._Forget();
+        personal._Restore();
+        personal._ClearSaved();
+        board.arbiter._ClearSelection();
+        string me = ChessUtil._LocalName("");
+
+        personal.gameObject.SetActive(false);
+        PlayGame(me, "Off B", DisabledGame, "e2e4 e7e5", ChessRules.Black);
+        Check(archive.IndexOf(DisabledGame) >= 0, "disabled personal archive: the game reaches the instance archive",
+            "not there");
+        CheckInt(personal.GameCount(), 0, "disabled personal archive: nothing reaches it");
+        personal.gameObject.SetActive(true);
+
+        archive.gameObject.SetActive(false);
+        int instanceCount = archive.GameCount();
+        PlayGame(me, "Off C", DisabledGame2, "d2d4 d7d5", ChessRules.White);
+        Check(personal.IndexOf(DisabledGame2) >= 0, "disabled instance archive: the game reaches the personal archive",
+            "not there");
+        CheckInt(archive.GameCount(), instanceCount, "disabled instance archive: nothing reaches it");
+        board._ClearState();
+        CheckInt(board.LoadArchivedGameAs(me, DisabledGame), ChessBoard.InputRejected,
+            "disabled instance archive: its game isn't loaded from it");
+        CheckInt(board.LoadArchivedGameAs(me, DisabledGame2), ChessBoard.InputAccepted,
+            "disabled instance archive: the personal archive's game loads");
+        archive.gameObject.SetActive(true);
+
+        EndPgnTagChecks(board.arbiter.pgnEvent, board.arbiter.pgnSite, savedCapacity, savedPrefix);
+    }
+
     void EndPgnTagChecks(string savedEvent, string savedSite, int savedCapacity, string savedPrefix) {
         board._ClearState();
         board.arbiter._ClearSelection();

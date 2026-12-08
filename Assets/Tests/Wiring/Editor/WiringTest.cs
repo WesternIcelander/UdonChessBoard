@@ -10,7 +10,9 @@ using UnityEngine.SceneManagement;
 // Step 14.11's check of the wiring script (ChessSceneWiring, docs/prefabs.md), without Play Mode: run it from
 // Tools > Chess Board > Test Wiring. In a new scene of its own, opened beside the open one and closed unsaved, it drops
 // in one of each prefab and two Chess Tables and wires them: every reference filled, the boards numbered 0 and 1 and
-// the arbiter's Board Count 2, the arbiter on its own Chess Puzzles (16.4a; an emptied field filled from the scene's only one);
+// the arbiter's Board Count 2, the arbiter on its own Chess Puzzles (16.4a; an emptied field filled from the scene's only one)
+// and its own two archives (16.17; an emptied list filled with them, one outside it warned about, none of another
+// arbiter's);
 // wiring again changes nothing; a third table takes number 2 and raises the count to 3, undone by one undo; an
 // inactive table counts; one removed lowers the count again; a second arbiter leaves a new table's arbiter empty,
 // naming both. Then a scene with an arbiter and two tables is saved (to a file deleted again)
@@ -67,8 +69,9 @@ public static class WiringTest {
         Placed placed = new Placed();
         placed.arbiter = Place("Chess Arbiter", scene, new Vector3(0, 0, -4)).GetComponent<ChessArbiter>();
         Place("Chess Language", scene, new Vector3(0, 0, -4));
-        placed.archive = Place("Game History/Game Archive", scene, new Vector3(1, 0, -4)).GetComponent<InstanceGameArchive>();
-        placed.personal = Place("Game History/Personal Game Archive", scene, new Vector3(2, 0, -4)).GetComponent<PersonalGameArchive>();
+        // The archives come nested in the arbiter (16.17).
+        placed.archive = placed.arbiter.GetComponentInChildren<InstanceGameArchive>(true);
+        placed.personal = placed.arbiter.GetComponentInChildren<PersonalGameArchive>(true);
         placed.wall = Place("Game History/Game History Wall", scene, new Vector3(-2, 1.5f, 6)).GetComponent<GameHistoryWall>();
         placed.personalWall = Place("Game History/Personal History Wall", scene, new Vector3(0, 1.5f, 6)).GetComponent<GameHistoryWall>();
         placed.menu = Place("UI/Chess Settings Menu", scene, new Vector3(2, 1.5f, 6)).GetComponent<ChessSettingsMenu>();
@@ -119,9 +122,10 @@ public static class WiringTest {
         ChessBoard first = placed.boards[0];
         ChessBoard second = placed.boards[1];
         Check(first.arbiter == null && placed.wall.archive == null && placed.menu.arbiter == null
-                && placed.view.boards.Length == 0 && placed.arbiter.archives.Length == 0
+                && placed.view.boards.Length == 0 && placed.arbiter.archives.Length == 2
                 && first.boardNumber == 0 && second.boardNumber == 0 && placed.arbiter.boardCount == 4,
-            "placed: nothing set, both boards number 0, Board Count 4", "something was set");
+            "placed: nothing set but the arbiter's own two archives, both boards number 0, Board Count 4",
+            "something was set");
 
         ChessSceneWiring.Result result = ChessSceneWiring.Wire(scene);
         Check(result.problems.Count == 0, "wired: nothing left unfilled", string.Join(" ", result.problems));
@@ -131,7 +135,8 @@ public static class WiringTest {
             first.boardNumber + ", " + second.boardNumber);
         CheckInt(placed.arbiter.boardCount, 2, "wired: Board Count 2");
         Check(placed.arbiter.archives.Length == 2 && placed.arbiter.archives[0] == placed.archive
-                && placed.arbiter.archives[1] == placed.personal, "wired: the arbiter lists both archives",
+                && placed.arbiter.archives[1] == placed.personal && !Logged(result, "Archives"),
+            "wired: the arbiter lists its own two archives, nothing to fill (16.17)",
             placed.arbiter.archives.Length + " listed");
         Check(placed.wall.archive == placed.archive, "wired: the history wall on the Game Archive",
             "on " + placed.wall.archive);
@@ -159,6 +164,21 @@ public static class WiringTest {
         result = ChessSceneWiring.Wire(scene);
         Check(result.changes.Count == 0 && result.problems.Count == 0 && result.warnings.Count == 0,
             "wired again: nothing changes", string.Join(" ", result.changes));
+
+        // 16.17: an emptied Archives is filled with the arbiter's own two; an archive placed outside it is warned about.
+        SerializedObject arbiterFields = new SerializedObject(placed.arbiter);
+        arbiterFields.FindProperty("archives").arraySize = 0;
+        arbiterFields.ApplyModifiedProperties();
+        result = ChessSceneWiring.Wire(scene);
+        Check(placed.arbiter.archives.Length == 2 && placed.arbiter.archives[0] == placed.archive
+                && placed.arbiter.archives[1] == placed.personal && Logged(result, "Archives"),
+            "an emptied Archives: filled with the arbiter's own two (16.17)", placed.arbiter.archives.Length + " listed");
+        GameObject extra = Place("Game History/Game Archive", scene, new Vector3(1, 0, -4));
+        extra.name = "Extra Archive";
+        result = ChessSceneWiring.Wire(scene);
+        Check(result.warnings.Count == 1 && result.warnings[0].Contains("Extra Archive"),
+            "an archive outside the arbiter: a warning that its Archives lacks it", string.Join(" ", result.warnings));
+        Object.DestroyImmediate(extra);
 
         // A third table: the next number, the count raised; undone by one undo.
         Undo.IncrementCurrentGroup();
@@ -217,6 +237,9 @@ public static class WiringTest {
                 && result.problems[0].Contains("Other Arbiter") && result.problemObjects[0] == unwired,
             "two arbiters: one problem, naming both, on the new board", string.Join(" ", result.problems));
         Check(!ChessSceneWiring.Report(result, false), "two arbiters: the build would be cancelled", "allowed");
+        string otherArchives = "";
+        foreach (string warning in result.warnings) if (warning.Contains("Other Arbiter/")) otherArchives += warning;
+        Check(otherArchives == "", "two arbiters: no warning about the other's own archives (16.17)", otherArchives);
         Object.DestroyImmediate(placed.tables[placed.tables.Count - 1]);
         Object.DestroyImmediate(other.gameObject);
 

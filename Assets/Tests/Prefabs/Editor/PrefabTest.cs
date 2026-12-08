@@ -37,7 +37,8 @@ using VRC.Udon;
 // menu's and a 2D view's I18n fields to it beside them and grouped beside a world's own main I18n, ambiguous beside it
 // at the root, a pack added to it an override; and the open scene's Chess Language an instance, every field on it.
 // 16.4: the Chess Puzzles with its URLs built from the default base; 16.4a: nested in the Chess Arbiter, its Puzzle
-// Source, and the open scene's one Chess Puzzles its arbiter's, with no URL overrides.
+// Source, and the open scene's one Chess Puzzles its arbiter's, with no URL overrides. 16.17: the Game Archive and Personal
+// Game Archive nested in the Chess Arbiter, its Archives, and no archive in the open scene outside an arbiter.
 // Every prefab: nothing it uses is under Assets/Tests/.
 // Logs "[PrefabTest] PASS: <check>" or "[PrefabTest] FAIL: <check>: <details>" per check, then a summary line.
 public static class PrefabTest {
@@ -211,6 +212,13 @@ public static class PrefabTest {
             && PrefabUtility.GetCorrespondingObjectFromOriginalSource(set.gameObject) == setPrefab;
     }
 
+    // Whether archive is the root of an instance of the prefab at path, nested directly under arbiterObject (16.17).
+    static bool IsNestedArchive(GameArchive archive, string path, GameObject arbiterObject) {
+        return archive != null && archive.transform.parent == arbiterObject.transform
+            && PrefabUtility.IsAnyPrefabInstanceRoot(archive.gameObject)
+            && PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(archive.gameObject) == path;
+    }
+
     static void CheckArbiter(GameObject lowPolyPrefab, GameObject setPrefab, GameObject arbiterPrefab, Scene scene) {
         GameObject placed = (GameObject)PrefabUtility.InstantiatePrefab(arbiterPrefab, scene);
         ChessArbiter arbiter = placed.GetComponent<ChessArbiter>();
@@ -229,8 +237,22 @@ public static class PrefabTest {
         Check(arbiter.boardCount == 4, "the arbiter's boardCount is the default", arbiter.boardCount.ToString());
         Check(arbiter.pgnEvent == "" && arbiter.pgnSite == "VRChat", "the arbiter's PGN tags are the defaults (13.11)",
             "Event \"" + arbiter.pgnEvent + "\", Site \"" + arbiter.pgnSite + "\"");
-        CheckIntValue(arbiter.archives != null ? arbiter.archives.Length : -1, 0,
-            "the arbiter's Archives are left to set (13.10)");
+        // 16.17: the Game Archive and Personal Game Archive nested as its children, listed in its Archives in that order.
+        bool twoArchives = arbiter.archives != null && arbiter.archives.Length == 2;
+        Check(twoArchives && IsNestedArchive(arbiter.archives[0], ArchivePrefabPath, placed)
+                && arbiter.archives[0] is InstanceGameArchive
+                && IsNestedArchive(arbiter.archives[1], PersonalPrefabPath, placed)
+                && arbiter.archives[1] is PersonalGameArchive,
+            "the arbiter's Archives are its own nested Game Archive, then Personal Game Archive (16.17)",
+            arbiter.archives == null ? "null" : arbiter.archives.Length + " entries");
+        CheckIntValue(placed.GetComponentsInChildren<GameArchive>(true).Length, 2, "the arbiter holds two archives");
+        ChessArbiter prefabArbiter = arbiterPrefab.GetComponent<ChessArbiter>();
+        Check(prefabArbiter.archives.Length == 2 && prefabArbiter.archives[0] != null
+                && prefabArbiter.archives[0].transform.parent == arbiterPrefab.transform
+                && prefabArbiter.archives[1] != null
+                && prefabArbiter.archives[1].transform.parent == arbiterPrefab.transform
+                && !new SerializedObject(arbiter).FindProperty("archives").prefabOverride,
+            "the arbiter prefab's Archives are its children, not an override", "they aren't");
         // 16.4a: a nested Chess Puzzles instance as its child, its Puzzle Source.
         ChessPuzzleSource ownPuzzles = arbiter.puzzleSource;
         Check(ownPuzzles != null && ownPuzzles.transform.parent == placed.transform
@@ -1047,8 +1069,8 @@ public static class PrefabTest {
         fields.ApplyModifiedProperties();
         Check(arbiter.archives.Length == 1 && arbiter.archives[0] == archive, "an arbiter listing the placed archive",
             arbiter.archives.Length + " entries");
-        CheckIntValue(arbiterPrefab.GetComponent<ChessArbiter>().archives.Length, 0,
-            "an arbiter listing the archive: the arbiter prefab still lists none");
+        CheckIntValue(arbiterPrefab.GetComponent<ChessArbiter>().archives.Length, 2,
+            "an arbiter listing the archive: the arbiter prefab still lists its own two (16.17)");
         Object.DestroyImmediate(placed);
         Object.DestroyImmediate(arbiterObject);
     }
@@ -1079,6 +1101,12 @@ public static class PrefabTest {
                 "the scene's " + arbiter.gameObject.name + " lists the scene's archives",
                 "missing:" + missing + ", " + arbiter.archives.Length + " entries");
         }
+        // 16.17: the scene's archives are its arbiter's own.
+        string outside = "";
+        foreach (GameArchive each in all) {
+            if (each.GetComponentInParent<ChessArbiter>(true) == null) outside += " " + each.gameObject.name;
+        }
+        Check(outside == "", "the open scene has no archive outside an arbiter (16.17)", "outside:" + outside);
     }
 
     // ---- 14.6: Personal Game Archive ----
@@ -1115,8 +1143,8 @@ public static class PrefabTest {
         fields.ApplyModifiedProperties();
         Check(arbiter.archives.Length == 1 && arbiter.archives[0] == archive,
             "an arbiter listing the placed personal archive", arbiter.archives.Length + " entries");
-        CheckIntValue(arbiterPrefab.GetComponent<ChessArbiter>().archives.Length, 0,
-            "an arbiter listing the personal archive: the arbiter prefab still lists none");
+        CheckIntValue(arbiterPrefab.GetComponent<ChessArbiter>().archives.Length, 2,
+            "an arbiter listing the personal archive: the arbiter prefab still lists its own two (16.17)");
         Object.DestroyImmediate(placed);
         Object.DestroyImmediate(arbiterObject);
     }

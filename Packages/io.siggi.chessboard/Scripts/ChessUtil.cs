@@ -9,6 +9,13 @@ namespace SiggiChessBoard {
     // state; everything comes in through parameters (see docs/architecture.md).
     // Abstract because it is never placed as a component, only used for its static methods.
     public abstract class ChessUtil : UdonSharpBehaviour {
+        // Whether an archive of the arbiter's Archives is there to use (16.17): not deleted, and its object active. A
+        // world without one of the arbiter's nested archives deletes or disables it, and a behaviour whose object
+        // starts inactive isn't initialized by Udon, so calling it could halt the caller: a disabled one is left out.
+        public static bool _ArchiveInUse(GameArchive archive) {
+            return Utilities.IsValid(archive) && archive.gameObject.activeInHierarchy;
+        }
+
         // Sets label's text (nothing for none) only when it has changed.
         public static void _SetText(TextMeshProUGUI label, string text) {
             if (Utilities.IsValid(label) && label.text != text) label.text = text;
