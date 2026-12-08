@@ -629,9 +629,10 @@ public static class PrefabTest {
         }
         Check(options == "", "the UI's mode popup with Standard, Chess960 and Puzzle", options);
 
-        // The Puzzle Controls and the No Controls Status Bars (16.12): one of each at each end, the Puzzle Controls
-        // with a trigger collider and its ten buttons (wired above, once per end), and their labels: the rating, its
-        // caption, the title and the credit on each Puzzle Controls, the text on each status bar.
+        // The Puzzle Controls and the No Controls Status Bars (16.12): one of each at each end, each with a trigger
+        // collider (the bars: their full size, as the other status bars, since 16.12's fix), the Puzzle Controls
+        // with its ten buttons (wired above, once per end), and their labels: the rating, its caption, the title and
+        // the credit on each Puzzle Controls, the text on each status bar.
         string puzzle = PuzzlePanelProblems(ui.whitePuzzlePanels, placed, "Puzzle Controls White")
             + PuzzlePanelProblems(ui.blackPuzzlePanels, placed, "Puzzle Controls Black")
             + PuzzlePanelProblems(ui.whitePuzzleStatusPanels, placed, "No Controls Status Bar White")
@@ -648,6 +649,11 @@ public static class PrefabTest {
                 }
                 if (panelButtons != 10) puzzle += " " + panel.name + " has " + panelButtons + " buttons wired;";
             }
+            foreach (GameObject bar in bars) {
+                BoxCollider barBox = bar.GetComponent<BoxCollider>();
+                if (barBox == null || !barBox.isTrigger || barBox.size != new Vector3(550, 50, 1)
+                    || barBox.center != Vector3.zero) puzzle += " " + bar.name + " has no 550 x 50 x 1 trigger collider;";
+            }
             puzzle += PuzzleLabelProblems(ui.puzzleRatingLabels, controls, "Rating", "rating")
                 + PuzzleLabelProblems(ui.puzzleRatingCaptionLabels, controls, "Rating Title", "caption")
                 + PuzzleLabelProblems(ui.puzzleTitleLabels, controls, "Puzzle Mode", "title")
@@ -655,6 +661,7 @@ public static class PrefabTest {
                 + PuzzleLabelProblems(ui.puzzleStatusLabels, bars, "Status Bar", "status");
         }
         Check(puzzle == "", "the UI's Puzzle Controls and status bars at each end, with their labels", puzzle);
+        CheckCalendar(ui, placed);
 
         bool box = ui.pgnBox != null && ui.pgnBox.transform.IsChildOf(placed.transform) && !ui.pgnBox.activeSelf
             && ui.pgnField != null && ui.pgnField.readOnly && ui.pgnPasteField != null && !ui.pgnPasteField.readOnly
@@ -684,6 +691,65 @@ public static class PrefabTest {
             "the UI pointed at a board: the prefab still points at none", "it doesn't");
         Object.DestroyImmediate(placed);
         Object.DestroyImmediate(boardObject);
+    }
+
+    // The Puzzle Calendar (16.13): the UI's puzzleCalendar, a ChessPuzzleCalendar on the UI's Puzzle Calendar child,
+    // pointing back at the UI, its I18n left for the sanity check, with its labels and buttons, each button sending
+    // its event (a public method of the calendar) to the calendar itself; a trigger collider and a VRCUiShape; synced
+    // by nothing.
+    static void CheckCalendar(ChessBoardUI ui, GameObject placed) {
+        ChessPuzzleCalendar cal = ui.puzzleCalendar;
+        Check(cal != null && cal.gameObject.name == "Puzzle Calendar" && cal.transform.parent == placed.transform,
+            "the UI's calendar is its Puzzle Calendar", cal == null ? "empty" : "on " + cal.gameObject.name);
+        if (cal == null) return;
+        Check(cal.ui == ui, "the calendar's UI is its own", "on " + cal.ui);
+        Check(cal.i18n == null, "the calendar's I18n is left for the sanity check", "on " + cal.i18n);
+        UdonBehaviour udon = UdonSharpEditorUtility.GetBackingUdonBehaviour(cal);
+        CheckString(udon.SyncMethod.ToString(), "None", "the calendar's sync method");
+        string problems = "";
+        if (cal.monthLabel == null || cal.yearLabel == null || cal.selectedDayLabel == null
+            || cal.directionCaption == null || cal.directionLabel == null || cal.okLabel == null) {
+            problems += " a label missing;";
+        }
+        Transform days = cal.transform.Find("DaySelector");
+        if (cal.dayButtons == null || cal.dayButtons.Length != ChessPuzzleCalendar.DayButtonCount
+            || cal.dayLabels == null || cal.dayLabels.Length != ChessPuzzleCalendar.DayButtonCount || days == null) {
+            problems += " not 42 day buttons and labels;";
+        } else {
+            for (int i = 0; i < ChessPuzzleCalendar.DayButtonCount; i++) {
+                UnityEngine.UI.Button day = cal.dayButtons[i];
+                if (day == null || day.transform.parent != days || day.name != "Day" + (i + 1)) {
+                    problems += " day " + (i + 1) + " is " + (day == null ? "missing" : day.name) + ";";
+                    continue;
+                }
+                if (cal.dayLabels[i] == null || cal.dayLabels[i].transform.parent != day.transform) {
+                    problems += " day " + (i + 1) + "'s label;";
+                }
+                problems += SendsProblem(day, udon, "_SetDay" + (i + 1));
+            }
+        }
+        problems += SendsProblem(cal.monthMinusButton, udon, "_MonthMinus")
+            + SendsProblem(cal.monthPlusButton, udon, "_MonthPlus")
+            + SendsProblem(cal.yearMinusButton, udon, "_YearMinus")
+            + SendsProblem(cal.yearPlusButton, udon, "_YearPlus")
+            + SendsProblem(cal.directionButton, udon, "_ToggleDirection")
+            + SendsProblem(cal.okButton, udon, "_OKButton");
+        int buttons = cal.GetComponentsInChildren<UnityEngine.UI.Button>(true).Length;
+        if (buttons != ChessPuzzleCalendar.DayButtonCount + 6) problems += " " + buttons + " buttons in it;";
+        if (cal.GetComponent<VRC.SDK3.Components.VRCUiShape>() == null) problems += " no VRCUiShape;";
+        BoxCollider box = cal.GetComponent<BoxCollider>();
+        if (box == null || !box.isTrigger) problems += " no trigger collider;";
+        Check(problems == "", "the calendar's labels and buttons, each sending its event to the calendar", problems);
+    }
+
+    // What's wrong with a calendar button sending eventName to udon ("" for nothing), the event a public method of the
+    // calendar.
+    static string SendsProblem(UnityEngine.UI.Button button, UdonBehaviour udon, string eventName) {
+        if (button == null) return " " + eventName + "'s button missing;";
+        string pressed = PressEvent(button, udon);
+        if (pressed != eventName) return " " + button.name + " calls " + pressed + ";";
+        if (typeof(ChessPuzzleCalendar).GetMethod(eventName) == null) return " no method " + eventName + ";";
+        return "";
     }
 
     // One panel, the placed UI's child of that name.
@@ -1842,7 +1908,8 @@ public static class PrefabTest {
         };
         List<Component> fields = new List<Component>();
         foreach (GameObject root in chess) fields.AddRange(WithI18nField(root));
-        CheckIntValue(fields.Count, 5, "a table, a wall, a menu and a 2D view have 5 I18n fields");
+        CheckIntValue(fields.Count, 6,
+            "a table, a wall, a menu and a 2D view have 6 I18n fields (the calendar's since 16.13)");
         I18n[] alone = { language };
         CheckString(WiredElsewhere(fields, alone, language), "",
             "beside them, the sanity check wires every chess I18n field to the Chess Language");

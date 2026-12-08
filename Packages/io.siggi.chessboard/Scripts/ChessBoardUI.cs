@@ -222,8 +222,12 @@ namespace SiggiChessBoard {
         // send the rating to the board and apply results to the profile, so a table run by a world's own script
         // (the board's methods called directly) is left to that script.
         [NonSerialized] public bool puzzleFlow;
-        // Whether the player has the calendar open (step 16.13 shows it).
+        // Whether the player has the calendar open (the Calendar button opens it and, pressed again, closes it; OK
+        // closes it too). The calendar (step 16.13, ChessPuzzleCalendar, the Puzzle Calendar in the prefab) is shown
+        // only on the puzzle table's player's client, in daily mode, while it's open and the reset warning doesn't
+        // show (_PuzzleCalendarShown), turned to the player's end.
         [NonSerialized] public bool puzzleCalendarOpen;
+        public ChessPuzzleCalendar puzzleCalendar;
         // Mode Setup's clock part beside its buttons: what's hidden while only the mode can be chosen, the caption, and
         // the time control chosen.
         public GameObject[] clockSetupParts = new GameObject[0];
@@ -1120,6 +1124,7 @@ namespace SiggiChessBoard {
             if (action == ButtonPuzzleMode) return board.SetPuzzleDaily(!board.puzzleDaily);
             if (action == ButtonPuzzleCalendar) {
                 puzzleCalendarOpen = !puzzleCalendarOpen;
+                if (puzzleCalendarOpen && Utilities.IsValid(puzzleCalendar)) puzzleCalendar._Open();
                 return ChessBoard.InputAccepted;
             }
             if (action == ButtonPuzzleHint) return board.PuzzleHint();
@@ -1663,6 +1668,45 @@ namespace SiggiChessBoard {
             return next < puzzleDailyFirst || next > puzzleDailyLast;
         }
 
+        // Whether the calendar shows: open, on the puzzle table's player's client, in daily mode, and not while the
+        // reset warning shows (it comes back once the warning goes).
+        public bool _PuzzleCalendarShown() {
+            return puzzleCalendarOpen && Utilities.IsValid(board) && _IsPuzzlePlayer() && board.puzzleDaily
+                && _ResetWarningKindAt(board._ServerTime()) == ResetWarningNone;
+        }
+
+        // Whether the calendar's OK can play a day now: on the player's client, in daily mode, with their profile
+        // read, no puzzle being fetched, and the board able to start the session (the lobby) or take a puzzle.
+        public bool _CanPlayPuzzleDay() {
+            if (!Utilities.IsValid(board) || !_IsPuzzlePlayer() || !board.puzzleDaily || !puzzleProfileReady
+                || puzzleRequest != PuzzleRequestNone) {
+                return false;
+            }
+            return board.lifecycle == ChessBoard.LifecycleLobby ? board.CanStartPuzzle() : board.CanLoadPuzzle();
+        }
+
+        // The calendar's OK: the day becomes the daily date and its puzzle is asked for (the session started first in
+        // the lobby, a puzzle under way skipped as Next does), and the calendar closes. Refused where
+        // _CanPlayPuzzleDay says, or for a date that isn't one.
+        public int _PlayPuzzleDay(int year, int month, int day) {
+            if (!ChessPuzzleData._IsDate(year, month, day) || !_CanPlayPuzzleDay()) return ChessBoard.InputRejected;
+            puzzleFlow = true;
+            if (board.lifecycle == ChessBoard.LifecycleLobby) {
+                int started = board.StartPuzzle();
+                if (started != ChessBoard.InputAccepted) return started;
+            } else if (board.CanPuzzleSkip()) {
+                board.PuzzleSkip();
+            }
+            puzzleCalendarOpen = false;
+            puzzleFailReason = 0;
+            puzzleDailyDate = ChessPuzzleData._DateText(year, month, day);
+            SendPuzzleRequest(PuzzleRequestDaily, year, ChessPuzzleData._DayIndex(year, month, day), "");
+            _UpdatePuzzle();
+            _UpdateButtons();
+            _UpdateStatus();
+            return ChessBoard.InputAccepted;
+        }
+
         // Sends a request to the arbiter's puzzle source (or, held for tests, only records it): a rated puzzle near
         // a (rating) avoiding recent, the daily puzzle of year a's day of index b, or year a's days.
         void SendPuzzleRequest(int kind, int a, int b, string recent) {
@@ -1679,7 +1723,7 @@ namespace SiggiChessBoard {
                 puzzleFailDate = kind == PuzzleRequestYear ? a.ToString() : "";
             }
             if (puzzleRequestsHeld) return;
-            ChessPuzzleSource source = PuzzleSource();
+            ChessPuzzleSource source = _PuzzleSource();
             if (!Utilities.IsValid(source)) {
                 _TakePuzzleFailure(ChessPuzzleSource.FailDownload, "");
                 return;
@@ -1696,7 +1740,8 @@ namespace SiggiChessBoard {
             }
         }
 
-        ChessPuzzleSource PuzzleSource() {
+        // The arbiter's puzzle source, null for none. Public for the calendar.
+        public ChessPuzzleSource _PuzzleSource() {
             if (!Utilities.IsValid(board) || !Utilities.IsValid(board.arbiter)) return null;
             return board.arbiter.puzzleSource;
         }
@@ -1704,7 +1749,7 @@ namespace SiggiChessBoard {
         // The puzzle source's answers (ChessPuzzleSource.EventReady, EventYearReady, EventFailed), read from its
         // fields and handed on.
         public void _OnPuzzleReady() {
-            ChessPuzzleSource source = PuzzleSource();
+            ChessPuzzleSource source = _PuzzleSource();
             if (!Utilities.IsValid(source)) return;
             NoteManifest(source);
             _TakePuzzle(source.puzzleId, source.puzzleFen, source.puzzleSolution, source.puzzleRating,
@@ -1712,14 +1757,14 @@ namespace SiggiChessBoard {
         }
 
         public void _OnPuzzleYearReady() {
-            ChessPuzzleSource source = PuzzleSource();
+            ChessPuzzleSource source = _PuzzleSource();
             if (!Utilities.IsValid(source)) return;
             NoteManifest(source);
             _TakePuzzleYear(source.answerYear, source.yearIds);
         }
 
         public void _OnPuzzleFailed() {
-            ChessPuzzleSource source = PuzzleSource();
+            ChessPuzzleSource source = _PuzzleSource();
             if (!Utilities.IsValid(source)) return;
             NoteManifest(source);
             _TakePuzzleFailure(source.failReason, source.failError);
@@ -1869,12 +1914,15 @@ namespace SiggiChessBoard {
                 int puzzleEnd = _PuzzleEnd();
                 SetShown(whitePuzzlePanels, puzzleEnd == ChessRules.White);
                 SetShown(blackPuzzlePanels, puzzleEnd == ChessRules.Black);
-                SetShown(whitePuzzleStatusPanels, puzzleEnd == ChessRules.White);
-                SetShown(blackPuzzleStatusPanels, puzzleEnd == ChessRules.Black);
+                // The status bar only in a session: in the lobby the Pre Game UI (kept for Leave) sits in its place.
+                int statusEnd = board.IsPuzzleSession() ? puzzleEnd : ChessRules.NoColor;
+                SetShown(whitePuzzleStatusPanels, statusEnd == ChessRules.White);
+                SetShown(blackPuzzleStatusPanels, statusEnd == ChessRules.Black);
                 SetShown(clockSetupParts, _ClockSetupShown());
                 SetLabels(clockValueLabels, _ClockText(board.baseTime, board.increment));
                 UpdateResetWarning(board._ServerTime());
             }
+            if (Utilities.IsValid(puzzleCalendar)) puzzleCalendar._Show(_PuzzleCalendarShown(), _PuzzleEnd());
             for (int i = 0; i < buttons.Length; i++) {
                 GameObject button = buttons[i];
                 if (!Utilities.IsValid(button) || i >= buttonActions.Length) continue;

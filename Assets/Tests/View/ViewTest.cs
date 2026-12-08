@@ -3338,6 +3338,7 @@ public class ViewTest : ChessTest {
         }
         Check(ui.puzzleProfileReady, "puzzle UI: the local player's PlayerData restored", "not within 60 s");
         if (ui.puzzleProfileReady) RunPuzzleUIChecks();
+        if (ui.puzzleProfileReady) RunPuzzleCalendarChecks();
         view.animateMoves = savedAnimate;
         view.muted = false;
         ui.muted = false;
@@ -3836,6 +3837,280 @@ public class ViewTest : ChessTest {
         Redraw();
     }
 
+    // ---- 16.13: the calendar ----
+
+    // The calendar (ChessPuzzleCalendar), its year requests and the UI's held, answered here from fixed daily files
+    // of 2023 (one day, 2023-12-31) and 2024 (three days) with the daily years 2023 to 2026: hidden until opened,
+    // opening on the newest month (December 2026, from a Tuesday), stepping by month and year within the years and
+    // across a year's end, February 2024 (29 days from a Thursday), the hidden and greyed day buttons, selecting a day
+    // (a greyed one refused), Calendar again closing it with the day unchanged, OK starting the session on that day
+    // and closing it, Next Direction saved and Next Puzzle stepping each way across the years, greyed at the end,
+    // hidden under the reset warning and back, turned to Black's end, never shown to a watcher.
+    void RunPuzzleCalendarChecks() {
+        string s = "puzzle calendar";
+        ChessPuzzleCalendar cal = ui.puzzleCalendar;
+        Check(Utilities.IsValid(cal), s + ": the UI's calendar", "none");
+        if (!Utilities.IsValid(cal)) return;
+        int skipped;
+        string daily = "#d1\n2024-01-02;zICI2;" + PromotionPuzzleFen + ";" + PromotionPuzzleUci + ";1500;advancedPawn\n"
+            + "2024-06-15;ctYLN;" + BlackPuzzleFen + ";" + BlackPuzzleUci + ";1600;mate mateIn2\n"
+            + "2024-12-30;ctYLX;" + BlackPuzzleFen + ";" + BlackPuzzleUci + ";1650;mate mateIn2\n";
+        Check(ChessPuzzleData._ParseDaily(daily, 2024, out dailyIds, out dailyFens, out dailyMoves, out dailyRatings,
+            out dailyThemes, out skipped) >= 0, s + ": the 2024 daily file read", "refused");
+        string[] ids2023;
+        string[] fens2023;
+        string[] moves2023;
+        int[] ratings2023;
+        string[] themes2023;
+        Check(ChessPuzzleData._ParseDaily("#d1\n2023-12-31;cal23;" + PromotionPuzzleFen + ";" + PromotionPuzzleUci
+            + ";1400;advancedPawn\n", 2023, out ids2023, out fens2023, out moves2023, out ratings2023, out themes2023,
+            out skipped) >= 0, s + ": the 2023 daily file read", "refused");
+        ChessPuzzleProfile._Reset(PuzzleProfilePrefix);
+        ui.puzzleRequestsHeld = true;
+        ui.puzzleDailyDate = "";
+        ui.puzzleDailyYear = 0;
+        ui.puzzleDailyYearIds = null;
+        ui.puzzleDailyFirst = 2023;
+        ui.puzzleDailyLast = 2026;
+        ui.puzzleRequest = ChessBoardUI.PuzzleRequestNone;
+        ui.puzzleCalendarOpen = false;
+        cal.requestsHeld = true;
+        cal.requestedYear = 0;
+        cal.daysYear = 0;
+        cal.dayIds = null;
+        cal.dailyFirst = 1;
+        cal.dailyLast = 0;
+        board._ClearState();
+        Unforce();
+        Redraw();
+        Check(!cal.gameObject.activeSelf, s + ": hidden on a reset board", "shown");
+
+        // A watcher never sees it: Ana's daily table.
+        CheckInt(board.JoinAs(ChessRules.White, "Ana"), ChessBoard.InputAccepted, s + ": Ana joined");
+        CheckInt(board.SetModeAs("Ana", ChessGame.ModePuzzle), ChessBoard.InputAccepted, s + ": Ana chose Puzzle");
+        CheckInt(board.SetPuzzleDailyAs("Ana", true), ChessBoard.InputAccepted, s + ": Ana chose Daily");
+        ui.puzzleCalendarOpen = true;
+        Redraw();
+        Check(!ui.puzzleCalendarOpen && !cal.gameObject.activeSelf, s + ": not for a watcher", "open "
+            + ui.puzzleCalendarOpen + ", shown " + cal.gameObject.activeSelf);
+        board._ClearState();
+
+        // The local player's daily lobby at White's end; Calendar opens it on the newest month.
+        ui._PressJoinStartWhite();
+        ui._PressMode();
+        ui._SetModePuzzle();
+        ui._PressPuzzleMode();
+        Check(board.puzzleDaily, s + ": daily chosen", "rated");
+        Redraw();
+        Check(!cal.gameObject.activeSelf, s + ": hidden until opened", "shown");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleCalendar), ChessBoard.InputAccepted, s + ": Calendar pressed");
+        Redraw();
+        Check(cal.gameObject.activeSelf, s + ": shown once opened", "hidden");
+        Check(Vector3.Dot(cal.transform.forward, ui.transform.forward) > 0.99f, s + ": facing White's end",
+            "forward " + cal.transform.forward.ToString("F2"));
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2026-12", s + ": opened on the newest month");
+        CheckInt(cal.requestedYear, 2026, s + ": 2026's days asked for");
+        CheckString(cal.monthLabel.text, Text("calendar_december"), s + ": the month's name");
+        CheckString(cal.yearLabel.text, "2026", s + ": the year");
+        CheckInt(ChessPuzzleData._FirstWeekday(2026, 12), 2, s + ": December 2026 starts on Tuesday");
+        CheckCell(cal, 1, 0, false, s + ": December 2026");
+        CheckCell(cal, 2, 1, false, s + ": December 2026, its days unknown");
+        CheckCell(cal, 32, 31, false, s + ": December 2026");
+        CheckCell(cal, 33, 0, false, s + ": December 2026");
+        CheckStepper(cal.yearPlusButton, false, s + ": in 2026, the last year");
+        CheckStepper(cal.monthPlusButton, false, s + ": December of the last year");
+        CheckStepper(cal.yearMinusButton, true, s + ": in 2026");
+        CheckString(cal.selectedDayLabel.text, "", s + ": nothing selected");
+        CheckString(cal.directionCaption.text, Text("calendar_next_direction"), s + ": Next Direction's caption");
+        CheckString(cal.directionLabel.text, "<", s + ": Next Direction earlier");
+        CheckString(cal.okLabel.text, Text("calendar_ok"), s + ": OK's label");
+        CheckStepper(cal.okButton, false, s + ": OK with nothing selected");
+        CheckInt(cal._PressOk(), ChessBoard.InputRejected, s + ": OK with nothing selected");
+
+        // Back to 2024 by year, its days answered: December 2024, the 30th has a puzzle.
+        cal._YearMinus();
+        cal._YearMinus();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2024-12", s + ": two years back");
+        CheckInt(cal.requestedYear, 2024, s + ": 2024's days asked for");
+        cal._TakeYear(2024, dailyIds);
+        CheckInt(cal.requestedYear, 0, s + ": 2024 answered");
+        CheckCell(cal, 29, 30, true, s + ": December 2024, the 30th");
+        CheckCell(cal, 28, 29, false, s + ": December 2024, the 29th");
+        cal._MonthPlus();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2025-1", s + ": a month on, across the year");
+        cal._MonthMinus();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2024-12", s + ": and back");
+        CheckCell(cal, 29, 30, true, s + ": December 2024 again, 2024's days kept");
+        for (int i = 0; i < 10; i++) cal._MonthMinus();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2024-2", s + ": ten months back");
+        CheckString(cal.monthLabel.text, Text("calendar_february"), s + ": February's name");
+        CheckInt(ChessPuzzleData._FirstWeekday(2024, 2), 4, s + ": February 2024 starts on Thursday");
+        CheckCell(cal, 3, 0, false, s + ": February 2024");
+        CheckCell(cal, 4, 1, false, s + ": February 2024");
+        CheckCell(cal, 32, 29, false, s + ": February 2024, the 29th");
+        CheckCell(cal, 33, 0, false, s + ": February 2024 has 29 days");
+        cal._MonthMinus();
+        cal._MonthMinus();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2023-12", s + ": back across the year");
+        CheckInt(cal.requestedYear, 2023, s + ": 2023's days asked for");
+        cal._TakeYear(2023, ids2023);
+        CheckCell(cal, 35, 31, true, s + ": December 2023 (from a Friday), the 31st");
+        CheckStepper(cal.yearMinusButton, false, s + ": in 2023, the first year");
+        cal._YearMinus();
+        CheckInt(cal.shownYear, 2023, s + ": no year before the first");
+        cal._YearPlus();
+        CheckInt(cal.requestedYear, 2024, s + ": 2024's days asked for again (one year kept)");
+        cal._TakeYear(2024, dailyIds);
+        for (int i = 0; i < 6; i++) cal._MonthMinus();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2024-6", s + ": June 2024");
+
+        // Selecting the 15th (June 2024 starts on Saturday); the 14th has no puzzle.
+        cal._SetDay20();
+        CheckString(cal.selectedDayLabel.text, "", s + ": a greyed day can't be selected");
+        cal._SetDay21();
+        CheckString(cal.selectedDayLabel.text, TextWith("calendar_selected_day", new string[] { "date", "2024-06-15" }),
+            s + ": the 15th selected");
+        Check(cal._IsSelectedCell(20) && !cal._IsSelectedCell(19), s + ": the 15th marked", "not marked");
+        Image marked = cal.dayButtons[20].GetComponent<Image>();
+        Image unmarked = cal.dayButtons[29].GetComponent<Image>();
+        Check(marked.color == cal.selectedDayColor && unmarked.color != cal.selectedDayColor,
+            s + ": the selected day's colour", marked.color.ToString() + ", " + unmarked.color.ToString());
+        CheckStepper(cal.okButton, true, s + ": OK with the 15th selected");
+
+        // Calendar again: closed, the day unchanged.
+        ui._PressPuzzleCalendar();
+        Redraw();
+        Check(!ui.puzzleCalendarOpen && !cal.gameObject.activeSelf, s + ": Calendar again: closed", "open");
+        CheckString(ui.puzzleDailyDate, "", s + ": Calendar again: no day set");
+        CheckInt(board.lifecycle, ChessBoard.LifecycleLobby, s + ": Calendar again: still the lobby");
+
+        // Opened again (nothing selected), the 15th chosen and OK: the session started on that day, the calendar closed.
+        ui._PressPuzzleCalendar();
+        Redraw();
+        CheckString(cal.selectedDayLabel.text, "", s + ": opened again: nothing selected");
+        cal._YearMinus();
+        cal._YearMinus();
+        for (int i = 0; i < 6; i++) cal._MonthMinus();
+        cal._SetDay21();
+        CheckInt(cal._PressOk(), ChessBoard.InputAccepted, s + ": OK pressed");
+        Redraw();
+        Check(board.IsPuzzleSession(), s + ": OK: the session started", "lifecycle " + board.lifecycle);
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 6, 15),
+            s + ": OK: the 15th asked for");
+        Check(!ui.puzzleCalendarOpen && !cal.gameObject.activeSelf, s + ": OK: closed", "open");
+        CheckString(ui.puzzleDailyDate, "2024-06-15", s + ": OK: the daily date");
+        AnswerDaily(2024, 6, 15, s + ": 2024-06-15");
+
+        // Next Puzzle earlier: 2024-01-02, then across the year to 2023-12-31, the end.
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestYear, 0, 2024, 0, s + ": Next: 2024's days asked for");
+        ui._TakePuzzleYear(2024, dailyIds);
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 1, 2),
+            s + ": Next earlier: 2024-01-02");
+        AnswerDaily(2024, 1, 2, s + ": 2024-01-02");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestYear, 0, 2023, 0, s + ": Next earlier: 2023's days asked for");
+        ui._TakePuzzleYear(2023, ids2023);
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2023, ChessPuzzleData._DayIndex(2023, 12, 31),
+            s + ": Next earlier: across the year to 2023-12-31");
+        ui._TakePuzzle(ids2023[364], fens2023[364], PuzzleMoves(fens2023[364], moves2023[364]), ratings2023[364],
+            themes2023[364], "2023-12-31");
+        CheckString(board.puzzleDate, "2023-12-31", s + ": 2023-12-31 loaded");
+        Check(ui._PuzzleAtCalendarEnd(), s + ": 2023-12-31: the calendar's end", "not at the end");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, true, s + ": at the calendar's end");
+
+        // The calendar opens on the day played; Next Direction later, saved; Next Puzzle then steps later.
+        ui._PressPuzzleCalendar();
+        Redraw();
+        CheckString(cal.shownYear + "-" + cal.shownMonth, "2023-12", s + ": opened on the day played");
+        CheckString(cal.selectedDayLabel.text, TextWith("calendar_selected_day", new string[] { "date", "2023-12-31" }),
+            s + ": the day played selected");
+        cal._ToggleDirection();
+        CheckInt(ChessPuzzleProfile._Direction(Networking.LocalPlayer, PuzzleProfilePrefix),
+            ChessPuzzleProfile.DirectionLater, s + ": Next Direction: later, saved");
+        CheckString(cal.directionLabel.text, ">", s + ": Next Direction says >");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, false, s + ": later: Next enabled");
+        ui._PressPuzzleCalendar();
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestYear, 0, 2024, 0, s + ": Next later: 2024's days asked for");
+        ui._TakePuzzleYear(2024, dailyIds);
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 1, 2),
+            s + ": Next later: across the year to 2024-01-02");
+        AnswerDaily(2024, 1, 2, s + ": 2024-01-02 again");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 6, 15),
+            s + ": Next later: 2024-06-15");
+
+        // OK refused while a puzzle is being fetched.
+        ui._PressPuzzleCalendar();
+        Redraw();
+        Check(cal.gameObject.activeSelf, s + ": opened while fetching", "hidden");
+        CheckStepper(cal.okButton, false, s + ": OK while a puzzle is fetched");
+        CheckInt(cal._PressOk(), ChessBoard.InputRejected, s + ": OK while a puzzle is fetched");
+        AnswerDaily(2024, 6, 15, s + ": 2024-06-15 again");
+
+        // Hidden while the reset warning shows, and back after.
+        board.lastActivity = board._ServerTime() - 110;
+        Redraw();
+        Check(ui.resetWarning.activeSelf, s + ": the reset warning shows", "hidden");
+        Check(ui.puzzleCalendarOpen && !cal.gameObject.activeSelf, s + ": hidden under the reset warning",
+            "open " + ui.puzzleCalendarOpen + ", shown " + cal.gameObject.activeSelf);
+        board.lastActivity = board._ServerTime();
+        Redraw();
+        Check(!ui.resetWarning.activeSelf && cal.gameObject.activeSelf, s + ": back once the warning goes",
+            "warning " + ui.resetWarning.activeSelf + ", calendar " + cal.gameObject.activeSelf);
+
+        // Rated mode closes it.
+        ui._PressPuzzleMode();
+        Redraw();
+        Check(!ui.puzzleCalendarOpen && !cal.gameObject.activeSelf, s + ": closed in rated mode", "open");
+
+        // Black's end: turned half round.
+        board._ClearState();
+        Unforce();
+        ui._PressJoinStartBlack();
+        ui._PressMode();
+        ui._SetModePuzzle();
+        if (!board.puzzleDaily) ui._PressPuzzleMode();
+        ui._PressPuzzleCalendar();
+        Redraw();
+        Check(cal.gameObject.activeSelf, s + ": shown at Black's end", "hidden");
+        Check(Vector3.Dot(cal.transform.forward, ui.transform.forward) < -0.99f, s + ": turned to face Black's end",
+            "forward " + cal.transform.forward.ToString("F2"));
+
+        ui.puzzleRequestsHeld = false;
+        ui.puzzleRequest = ChessBoardUI.PuzzleRequestNone;
+        ui.puzzleCalendarOpen = false;
+        cal.requestsHeld = false;
+        cal.requestedYear = 0;
+        cal.daysYear = 0;
+        cal.dayIds = null;
+        ChessPuzzleProfile._Reset(PuzzleProfilePrefix);
+        board._ClearState();
+        Redraw();
+        Check(!cal.gameObject.activeSelf, s + ": hidden after the board reset", "shown");
+        cal._Place(ChessRules.White);
+    }
+
+    // The calendar's day button in cell: hidden for day 0, else showing the day, pressable or greyed out.
+    void CheckCell(ChessPuzzleCalendar cal, int cell, int day, bool enabled, string name) {
+        Button button = cal.dayButtons[cell];
+        string have = !button.gameObject.activeSelf ? "hidden"
+            : cal.dayLabels[cell].text + (button.interactable ? " pressable" : " greyed")
+            + (cal.dayLabels[cell].color.a < 1 ? " faded" : "");
+        string expected = day == 0 ? "hidden" : day + (enabled ? " pressable" : " greyed faded");
+        CheckString(have, expected, name + ": cell " + cell);
+        CheckInt(cal._CellDay(cell), day, name + ": cell " + cell + "'s day");
+    }
+
+    // A calendar button pressable (with an opaque label) or greyed out.
+    void CheckStepper(Button button, bool enabled, string name) {
+        TextMeshProUGUI label = button.GetComponentInChildren<TextMeshProUGUI>(true);
+        Check(button.interactable == enabled && (label.color.a < 1) != enabled,
+            name + ": " + button.gameObject.name + (enabled ? " pressable" : " greyed out"),
+            "interactable " + button.interactable + ", label alpha " + label.color.a);
+    }
+
     // The Puzzle Controls' Mode label: "Mode: Rated" or "Mode: Daily".
     string PuzzleModeLabel(bool daily) {
         return TextWith("button_mode", new string[] { "mode", Text(daily ? "puzzle_mode_daily" : "puzzle_mode_rated") });
@@ -3872,14 +4147,19 @@ public class ViewTest : ChessTest {
             have.ToString("F2"));
     }
 
-    // After a Refresh, the Puzzle Controls and status bar shown at end's end only (none for NoColor), and the status
-    // display's players and clocks hidden exactly while they show.
+    // After a Refresh, the Puzzle Controls shown at end's end only (none for NoColor), the status bar there too but only
+    // in a session (in the lobby the Pre Game UI has its place), and the status display's players and clocks hidden
+    // exactly while the Puzzle Controls show.
     void CheckPuzzlePanels(int end, string name) {
         Redraw();
+        int statusEnd = board.IsPuzzleSession() ? end : ChessRules.NoColor;
         string errors = PanelErrors(ui.whitePuzzlePanels, end == ChessRules.White, "Puzzle Controls White")
             + PanelErrors(ui.blackPuzzlePanels, end == ChessRules.Black, "Puzzle Controls Black")
-            + PanelErrors(ui.whitePuzzleStatusPanels, end == ChessRules.White, "status bar White")
-            + PanelErrors(ui.blackPuzzleStatusPanels, end == ChessRules.Black, "status bar Black");
+            + PanelErrors(ui.whitePuzzleStatusPanels, statusEnd == ChessRules.White, "status bar White")
+            + PanelErrors(ui.blackPuzzleStatusPanels, statusEnd == ChessRules.Black, "status bar Black");
+        if (end != ChessRules.NoColor) {
+            errors += PanelErrors(ui.preGamePanels, !board.IsPuzzleSession(), "Pre Game UI");
+        }
         bool players = end == ChessRules.NoColor;
         errors += LabelErrors(ui.whiteNameLabels, players, "White's name")
             + LabelErrors(ui.whiteClockLabels, players, "White's clock")
