@@ -10,11 +10,12 @@ using VRC.SDKBase.Editor.BuildPipeline;
 namespace SiggiChessBoard {
     // Wires the placed chess prefabs to each other (PLAN.md 14.11, docs/prefabs.md): fills each empty reference from
     // the one object of its kind in the same scene (a board's and a settings menu's arbiter, a history wall's archive,
-    // the arbiter's archives, the menu's and a 2D view's boards), gives each board without a number of its own the next
-    // free one, and sets each arbiter's Board Count to its highest board number plus one. Runs when a scene is saved,
-    // when Play Mode is entered and before every VRChat build; a reference it can't fill (no candidate, or several) is
-    // logged as an error and cancels the build, with a dialog. Its changes are undoable and saved with the scene. The
-    // I18n fields are the I18n sanity check's (docs/prefabs.md, Chess Language). Plain editor C#, not Udon.
+    // the arbiter's archives and Chess Puzzles (16.4: left empty with none), the menu's and a 2D view's boards),
+    // gives each board without a number of its own the next free one, and sets each arbiter's Board Count to its
+    // highest board number plus one. Runs when a scene is saved, when Play Mode is entered and before every VRChat
+    // build; a reference it can't fill (no candidate, or several) is logged as an error and cancels the build, with a
+    // dialog. Its changes are undoable and saved with the scene. The I18n fields are the I18n sanity check's
+    // (docs/prefabs.md, Chess Language). Plain editor C#, not Udon.
     [InitializeOnLoad]
     public class ChessSceneWiring : IVRCSDKBuildRequestedCallback {
         // Before ChessArbiterBuildCheck and ChessBoard2DViewSyncCheck, so they see the wired scene.
@@ -132,6 +133,17 @@ namespace SiggiChessBoard {
                 } else if (archives.Count > 0) {
                     GameArchive[] all = archives.ToArray();
                     Set(arbiter, "Archives", Names(all), result, () => arbiter.archives = all);
+                }
+            }
+
+            // Puzzles are optional: with no Chess Puzzles in the scene the field stays empty; with several, which one
+            // is the world creator's choice.
+            List<ChessPuzzleSource> puzzleSources = InScene<ChessPuzzleSource>(scene);
+            foreach (ChessArbiter arbiter in arbiters) {
+                if (arbiter.puzzleSource != null || puzzleSources.Count == 0) continue;
+                ChessPuzzleSource source = Single(puzzleSources, arbiter, "Puzzle Source", "Chess Puzzles", result);
+                if (source != null) {
+                    Set(arbiter, "Puzzle Source", source.gameObject.name, result, () => arbiter.puzzleSource = source);
                 }
             }
 

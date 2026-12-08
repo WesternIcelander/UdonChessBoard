@@ -29,6 +29,10 @@ An arbiter is the official who enforces the rules at a chess event, which matche
 - **The pick:** `selectedArchive` and `selectedGameId`, two local fields (each player's pick is their own): the game picked on a history wall, which every board's UI offers to load. `_SelectGame(archive, gameId)` (picks it, or clears the pick when it's the one picked), `_ClearSelection()`, `HasSelection()`.
 - **Telling, not polling:** the boards (`_AddBoard`, on each board's `Start`) and settings menus (`_AddSettingsMenu`) register with the arbiter, and it tells them and every archive in its list of any change: `_OnArbiterChanged(change)`, `ChangeSettings` (every setter here, and every update received) or `ChangeSelection` (the pick). Each board passes it on to its listeners (`ChessBoardListener.OnArbiterChanged(board, change)`), each archive to its walls. `changes` still counts the settings' changes.
 
+## The arbiter's puzzle source (step 16.4)
+
+- **`puzzleSource`** (`ChessPuzzleSource`, under **Puzzles** in the Inspector): the scene's Chess Puzzles ([puzzles](puzzles.md), [prefabs](prefabs.md#chess-puzzles)), where the boards' UIs ask for puzzles. Empty in the prefab; the wiring fills it with the scene's only Chess Puzzles. Empty means no puzzle mode: the mode popup greys Puzzle out (step 16.11).
+
 ## The PGN tags and the Inspector order (step 13.11)
 
 - **PGN tags:** `pgnEvent` and `pgnSite` (under **PGN** in the Inspector, empty and `VRChat`), the PGN Event and Site tags of every board's games and of a history wall's export ([PGN](pgn.md#export-tags)), read with `_PgnEvent()` and `_PgnSite()`. A world names its event and site once, so they moved here from each board (before the first release, so no migration). Since step 14.13 they're synced and set in-world: see [below](#pgn-event-and-site-step-1413).

@@ -36,6 +36,8 @@ using VRC.Udon;
 // 14.10: the Chess Language with the package's packs, the I18n sanity check's rule wiring a table's, a wall's, a
 // menu's and a 2D view's I18n fields to it beside them and grouped beside a world's own main I18n, ambiguous beside it
 // at the root, a pack added to it an override; and the open scene's Chess Language an instance, every field on it.
+// 16.4: the Chess Puzzles with its URLs built from the default base, the arbiter prefab's Puzzle Source empty, and the
+// open scene's Chess Puzzles an instance with no URL overrides, every arbiter on it.
 // Every prefab: nothing it uses is under Assets/Tests/.
 // Logs "[PrefabTest] PASS: <check>" or "[PrefabTest] FAIL: <check>: <details>" per check, then a summary line.
 public static class PrefabTest {
@@ -54,6 +56,7 @@ public static class PrefabTest {
     const string Movable2DPrefabPath = "Packages/io.siggi.chessboard/Prefabs/2D View/Movable 2D Chess Board View.prefab";
     const string TablePrefabPath = "Packages/io.siggi.chessboard/Prefabs/Chess Table.prefab";
     const string LanguagePrefabPath = "Packages/io.siggi.chessboard/Prefabs/Chess Language.prefab";
+    const string PuzzlesPrefabPath = "Packages/io.siggi.chessboard/Prefabs/Chess Puzzles.prefab";
     // The Game Archive prefab's synced holders (step 10.1a).
     const int ArchiveHolderCount = 10;
 
@@ -94,11 +97,13 @@ public static class PrefabTest {
         Check(tablePrefab != null, "the Chess Table prefab at " + TablePrefabPath, "missing");
         GameObject languagePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(LanguagePrefabPath);
         Check(languagePrefab != null, "the Chess Language prefab at " + LanguagePrefabPath, "missing");
+        GameObject puzzlesPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(PuzzlesPrefabPath);
+        Check(puzzlesPrefab != null, "the Chess Puzzles prefab at " + PuzzlesPrefabPath, "missing");
         if (setPrefab == null || lowPolyPrefab == null || arbiterPrefab == null || boardPrefab == null
             || viewPrefab == null
             || uiPrefab == null || archivePrefab == null || personalPrefab == null || wallPrefab == null
             || personalWallPrefab == null || menuPrefab == null || view2DPrefab == null || movable2DPrefab == null
-            || tablePrefab == null || languagePrefab == null) {
+            || tablePrefab == null || languagePrefab == null || puzzlesPrefab == null) {
             Summary();
             return;
         }
@@ -119,6 +124,7 @@ public static class PrefabTest {
             Check2DView(view2DPrefab, boardPrefab, scene);
             CheckMovable2DView(movable2DPrefab, view2DPrefab, scene);
             CheckLanguage(languagePrefab, tablePrefab, wallPrefab, menuPrefab, view2DPrefab, scene);
+            CheckPuzzles(puzzlesPrefab, arbiterPrefab, scene);
         } finally {
             EditorSceneManager.CloseScene(scene, true);
         }
@@ -132,10 +138,11 @@ public static class PrefabTest {
         CheckSceneMenu(menuPrefab);
         CheckScene2DViews(view2DPrefab, movable2DPrefab);
         CheckSceneLanguage(languagePrefab);
+        CheckScenePuzzles(puzzlesPrefab);
         foreach (string path in new[] {
             PieceSetPrefabPath, LowPolyPrefabPath, ArbiterPrefabPath, BoardPrefabPath, ViewPrefabPath, UIPrefabPath, ArchivePrefabPath,
             PersonalPrefabPath, WallPrefabPath, PersonalWallPrefabPath, MenuPrefabPath,
-            View2DPrefabPath, Movable2DPrefabPath, TablePrefabPath, LanguagePrefabPath,
+            View2DPrefabPath, Movable2DPrefabPath, TablePrefabPath, LanguagePrefabPath, PuzzlesPrefabPath,
         }) {
             CheckNoTests(path);
             CheckSyncMethods(path);
@@ -1837,6 +1844,70 @@ public static class PrefabTest {
 
     // Every UdonBehaviour in a prefab (nested prefabs' too) has the sync method its script asks for, so a placed
     // instance syncs as a scene object would (found in 14.5: the built prefabs had Unknown).
+    // ---- 16.4: Chess Puzzles ----
+
+    // The Chess Puzzles with its ChessPuzzleSource at the default base URL and every URL built from it (40,000 slots,
+    // the daily years), copied to its Udon data, placed logging nothing; the arbiter prefab's Puzzle Source empty.
+    static void CheckPuzzles(GameObject puzzlesPrefab, GameObject arbiterPrefab, Scene scene) {
+        Check(arbiterPrefab.GetComponent<ChessArbiter>().puzzleSource == null,
+            "the arbiter prefab's Puzzle Source is empty (the wiring fills it)", "set");
+        ChessPuzzleSource prefabSource = puzzlesPrefab.GetComponent<ChessPuzzleSource>();
+        Check(prefabSource != null, "the Chess Puzzles has a ChessPuzzleSource", "none");
+        if (prefabSource == null) return;
+        CheckString(prefabSource.baseUrl, ChessPuzzleSource.DefaultBaseUrl, "the Chess Puzzles' base URL");
+        CheckIntValue(prefabSource.slotUrls != null ? prefabSource.slotUrls.Length : -1, ChessPuzzleData.SlotLimit,
+            "the Chess Puzzles' slot URLs");
+        CheckIntValue(prefabSource.dailyUrls != null ? prefabSource.dailyUrls.Length : -1,
+            ChessPuzzleSource.DailyYearCount, "the Chess Puzzles' daily URLs");
+        Check(ChessPuzzleSourceEditor.UrlsMatch(prefabSource), "the Chess Puzzles' URLs are its base's",
+            "they don't match");
+        CheckString(prefabSource.slotUrls != null && prefabSource.slotUrls.Length > 4200 ? prefabSource.slotUrls[4200].Get() : "",
+            ChessPuzzleSource.DefaultBaseUrl + "d/04200.txt", "the Chess Puzzles' slot 4200");
+        CheckString(prefabSource.dailyUrls != null && prefabSource.dailyUrls.Length > 6 ? prefabSource.dailyUrls[6].Get() : "",
+            ChessPuzzleSource.DefaultBaseUrl + "daily/2026.txt", "the Chess Puzzles' daily 2026");
+        object udonSlots;
+        Check(UdonSharpEditorUtility.GetBackingUdonBehaviour(prefabSource).publicVariables
+                .TryGetVariableValue("slotUrls", out udonSlots) && udonSlots is VRC.SDKBase.VRCUrl[]
+                && ((VRC.SDKBase.VRCUrl[])udonSlots).Length == ChessPuzzleData.SlotLimit,
+            "the Chess Puzzles' URLs are in its Udon data", "not copied");
+        Check(prefabSource.transform.childCount == 0, "the Chess Puzzles has no children",
+            prefabSource.transform.childCount + "");
+
+        List<string> logged = new List<string>();
+        Application.LogCallback listener = (text, stack, type) => logged.Add(type + ": " + text);
+        Application.logMessageReceived += listener;
+        GameObject placed;
+        try {
+            placed = (GameObject)PrefabUtility.InstantiatePrefab(puzzlesPrefab, scene);
+        } finally {
+            Application.logMessageReceived -= listener;
+        }
+        Check(logged.Count == 0, "the Chess Puzzles placed logs nothing", string.Join("; ", logged));
+        ChessPuzzleSource source = placed.GetComponent<ChessPuzzleSource>();
+        Check(source != null && ChessPuzzleSourceEditor.UrlsMatch(source),
+            "the placed Chess Puzzles' URLs match", "they don't");
+        Object.DestroyImmediate(placed);
+    }
+
+    // The open scene's one Chess Puzzles (the test scene's, 16.4) is an instance of the prefab with no URL overrides,
+    // and every arbiter's Puzzle Source is it.
+    static void CheckScenePuzzles(GameObject puzzlesPrefab) {
+        ChessPuzzleSource[] sources = Object.FindObjectsOfType<ChessPuzzleSource>(true);
+        CheckIntValue(sources.Length, 1, "the open scene has one Chess Puzzles");
+        if (sources.Length == 0) return;
+        ChessPuzzleSource source = sources[0];
+        Check(PrefabUtility.IsAnyPrefabInstanceRoot(source.gameObject)
+            && PrefabUtility.GetCorrespondingObjectFromOriginalSource(source.gameObject) == puzzlesPrefab,
+            "the scene's " + source.gameObject.name + " is a Chess Puzzles instance", "it isn't");
+        SerializedObject fields = new SerializedObject(source);
+        Check(!fields.FindProperty("slotUrls").prefabOverride && !fields.FindProperty("baseUrl").prefabOverride,
+            "the scene's Chess Puzzles keeps the prefab's URLs (no overrides)", "overridden");
+        foreach (ChessArbiter arbiter in Object.FindObjectsOfType<ChessArbiter>(true)) {
+            Check(arbiter.puzzleSource == source, "the scene's " + arbiter.gameObject.name + " uses its Chess Puzzles",
+                "on " + arbiter.puzzleSource);
+        }
+    }
+
     static void CheckSyncMethods(string path) {
         GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
         string wrong = "";

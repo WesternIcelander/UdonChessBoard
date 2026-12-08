@@ -136,6 +136,11 @@ namespace SiggiChessBoard {
         [NonSerialized] public ChessBoard[] boards = new ChessBoard[0];
         [NonSerialized] public ChessSettingsMenu[] menus = new ChessSettingsMenu[0];
 
+        [Header("Puzzles")]
+        [Tooltip("Where the boards' puzzles come from (docs/puzzles.md): the scene's Chess Puzzles, filled in "
+            + "automatically when there's one. Empty: no puzzle mode on the boards.")]
+        public ChessPuzzleSource puzzleSource;
+
         // ---- Synced settings ----
 
         // The instance defaults: setting bits and the numeric settings (NumberCount values).

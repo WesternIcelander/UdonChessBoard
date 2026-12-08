@@ -2,6 +2,8 @@ using System.Collections.Generic;
 using SiggiChessBoard;
 using SiggiUSTools;
 using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine.SceneManagement;
 using UnityEngine;
 using VRC.SDKBase.Editor.BuildPipeline;
 
@@ -10,10 +12,12 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // fields (6.3), and empties their Piece Sets or adds an empty entry to them (12.3, 13.6), for a moment, in memory only,
 // and puts them back. It runs the check without its error log, selection and dialog, which would otherwise claim that
 // the scene's fields are empty.
+// 16.4: the Chess Puzzles' check (ChessPuzzleSourceBuildCheck) on a Chess Puzzles of its own, in a scene closed unsaved.
 // Logs "[BuildCheckTest] PASS: <check>" or "[BuildCheckTest] FAIL: <check>: <details>" per check, then a summary line.
 public static class ChessArbiterBuildCheckTest {
     static int passed;
     static int failed;
+    const string PuzzlesPrefabPath = "Packages/io.siggi.chessboard/Prefabs/Chess Puzzles.prefab";
 
     // The fields emptied, in turn.
     static readonly string[] FieldNames = { "Simple Auth", "Piece Sets (empty list)", "Piece Sets (an empty entry)" };
@@ -119,7 +123,97 @@ public static class ChessArbiterBuildCheckTest {
             if (arbiters[i].simpleAuth != savedAuth[i] || arbiters[i].pieceSets != savedSets[i]) restored = false;
         }
         Check(restored, "fields restored", "");
+        CheckPuzzles();
         Summary();
+    }
+
+    // ---- 16.4: the Chess Puzzles' URLs ----
+
+    // In a new scene of its own (closed unsaved), a placed Chess Puzzles: the build check leaves it alone at the
+    // default base; refills it after its base changes to another host (every URL then under it, the base given its
+    // final "/", a warning for the untrusted host), when some URLs are missing, and back at the default; refuses a base
+    // that isn't an http(s) URL, for a world build only.
+    static void CheckPuzzles() {
+        GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(PuzzlesPrefabPath);
+        Check(prefab != null, "puzzles: the Chess Puzzles prefab at " + PuzzlesPrefabPath, "missing");
+        if (prefab == null) return;
+        Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+        try {
+            ChessPuzzleSource source = ((GameObject)PrefabUtility.InstantiatePrefab(prefab, scene))
+                .GetComponent<ChessPuzzleSource>();
+            source.gameObject.name = "Build Check Puzzles";
+            string path = ChessSceneWiring.PathOf(source.transform);
+            List<string> refilled = new List<string>();
+            List<string> untrusted = new List<string>();
+            List<string> refused = new List<string>();
+            bool allowed = RunPuzzles(VRCSDKRequestedBuildType.Scene, refilled, untrusted, refused);
+            Check(allowed && !refilled.Contains(path) && !untrusted.Contains(path) && !refused.Contains(path),
+                "puzzles: the default base passes untouched", Lists(allowed, refilled, untrusted, refused, path));
+
+            source.baseUrl = "  https://example.com/chess ";
+            allowed = RunPuzzles(VRCSDKRequestedBuildType.Scene, refilled, untrusted, refused);
+            Check(allowed && refilled.Contains(path) && untrusted.Contains(path) && !refused.Contains(path),
+                "puzzles: another host refilled and warned about, the build allowed",
+                Lists(allowed, refilled, untrusted, refused, path));
+            CheckUnder(source, "https://example.com/chess/", "puzzles: another host");
+
+            source.slotUrls = new VRC.SDKBase.VRCUrl[10];
+            source.dailyUrls = null;
+            allowed = RunPuzzles(VRCSDKRequestedBuildType.Scene, refilled, untrusted, refused);
+            Check(allowed && refilled.Contains(path), "puzzles: missing URLs refilled",
+                Lists(allowed, refilled, untrusted, refused, path));
+            CheckUnder(source, "https://example.com/chess/", "puzzles: missing URLs");
+
+            source.baseUrl = ChessPuzzleSource.DefaultBaseUrl;
+            allowed = RunPuzzles(VRCSDKRequestedBuildType.Scene, refilled, untrusted, refused);
+            Check(allowed && refilled.Contains(path) && !untrusted.Contains(path),
+                "puzzles: back at the default base, refilled, no warning",
+                Lists(allowed, refilled, untrusted, refused, path));
+            CheckUnder(source, ChessPuzzleSource.DefaultBaseUrl, "puzzles: back at the default");
+            allowed = RunPuzzles(VRCSDKRequestedBuildType.Scene, refilled, untrusted, refused);
+            Check(allowed && !refilled.Contains(path), "puzzles: checked again, nothing refilled",
+                Lists(allowed, refilled, untrusted, refused, path));
+
+            string[] bads = { "westernicelander.github.io/ChessPuzzles/", "ftp://example.com/", "", "https://" };
+            foreach (string bad in bads) {
+                source.baseUrl = bad;
+                allowed = RunPuzzles(VRCSDKRequestedBuildType.Scene, refilled, untrusted, refused);
+                Check(!allowed && refused.Contains(path), "puzzles: base \"" + bad + "\" refused",
+                    Lists(allowed, refilled, untrusted, refused, path));
+                Check(RunPuzzles(VRCSDKRequestedBuildType.Avatar, refilled, untrusted, refused),
+                    "puzzles: base \"" + bad + "\": an avatar build allowed", "cancelled");
+            }
+            source.baseUrl = ChessPuzzleSource.DefaultBaseUrl;
+            CheckUnder(source, ChessPuzzleSource.DefaultBaseUrl, "puzzles: a refused base leaves the URLs as they were");
+        } finally {
+            EditorSceneManager.CloseScene(scene, true);
+        }
+    }
+
+    static bool RunPuzzles(VRCSDKRequestedBuildType type, List<string> refilled, List<string> untrusted,
+        List<string> refused) {
+        refilled.Clear();
+        untrusted.Clear();
+        refused.Clear();
+        return ChessPuzzleSourceBuildCheck.Run(type, false, refilled, untrusted, refused);
+    }
+
+    static string Lists(bool allowed, List<string> refilled, List<string> untrusted, List<string> refused,
+        string path) {
+        return (allowed ? "allowed" : "cancelled") + "; refilled " + refilled.Contains(path) + ", untrusted "
+            + untrusted.Contains(path) + ", refused " + refused.Contains(path);
+    }
+
+    // Whether source's base is baseUrl and every URL is under it, at its path.
+    static void CheckUnder(ChessPuzzleSource source, string baseUrl, string name) {
+        bool lengths = source.slotUrls != null && source.slotUrls.Length == ChessPuzzleData.SlotLimit
+            && source.dailyUrls != null && source.dailyUrls.Length == ChessPuzzleSource.DailyYearCount;
+        Check(source.baseUrl == baseUrl && lengths && ChessPuzzleSourceEditor.UrlsMatch(source)
+                && source.manifestUrl.Get() == baseUrl + "m.txt"
+                && source.slotUrls[ChessPuzzleData.SlotLimit - 1].Get() == baseUrl + "d/39999.txt"
+                && source.dailyUrls[0].Get() == baseUrl + "daily/2020.txt",
+            name + ": every URL under " + baseUrl, "base \"" + source.baseUrl + "\", "
+                + (lengths ? "URLs " + source.manifestUrl.Get() + ", " + source.slotUrls[0].Get() : "wrong lengths"));
     }
 
     // Empties one of the fields (FieldNames) on arbiter: Simple Auth, the whole Piece Sets list, or adds an empty

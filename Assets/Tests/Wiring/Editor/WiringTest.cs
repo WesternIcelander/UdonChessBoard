@@ -10,9 +10,10 @@ using UnityEngine.SceneManagement;
 // Step 14.11's check of the wiring script (ChessSceneWiring, docs/prefabs.md), without Play Mode: run it from
 // Tools > Chess Board > Test Wiring. In a new scene of its own, opened beside the open one and closed unsaved, it drops
 // in one of each prefab and two Chess Tables and wires them: every reference filled, the boards numbered 0 and 1 and
-// the arbiter's Board Count 2; wiring again changes nothing; a third table takes number 2 and raises the count to 3,
-// undone by one undo; an inactive table counts; one removed lowers the count again; a second arbiter leaves a new
-// table's arbiter empty, naming both. Then a scene with an arbiter and two tables is saved (to a file deleted again)
+// the arbiter's Board Count 2, the arbiter on the Chess Puzzles (16.4: two leave it empty, none too, with no problem);
+// wiring again changes nothing; a third table takes number 2 and raises the count to 3, undone by one undo; an
+// inactive table counts; one removed lowers the count again; a second arbiter leaves a new table's arbiter empty,
+// naming both. Then a scene with an arbiter and two tables is saved (to a file deleted again)
 // and is wired by saving.
 // Its Play Mode half: Tools > Chess Board > Open Wiring Play Test saves the open scenes and opens a scene of its own
 // with the same prefabs, saved unwired, and WiringPlayTest; Play Mode wires it and the test plays a game on each table.
@@ -41,6 +42,7 @@ public static class WiringTest {
         public ChessSettingsMenu menu;
         public ChessBoard2DView view;
         public ChessBoard2DView movableView;
+        public ChessPuzzleSource puzzles;
         public List<GameObject> tables = new List<GameObject>();
         public List<ChessBoard> boards = new List<ChessBoard>();
     }
@@ -73,6 +75,7 @@ public static class WiringTest {
         placed.view = Place("2D View/2D Chess Board View", scene, new Vector3(4, 1.5f, 6)).GetComponent<ChessBoard2DView>();
         placed.movableView = Place("2D View/Movable 2D Chess Board View", scene, new Vector3(6, 1.5f, 6))
             .GetComponentInChildren<ChessBoard2DView>(true);
+        placed.puzzles = Place("Chess Puzzles", scene, new Vector3(3, 0, -4)).GetComponent<ChessPuzzleSource>();
         PlaceTable(placed, scene, new Vector3(-1.5f, 0, 3));
         PlaceTable(placed, scene, new Vector3(1.5f, 0, 3));
         return placed;
@@ -140,6 +143,8 @@ public static class WiringTest {
         Check(SameBoards(placed.view.boards, first, second) && SameBoards(placed.movableView.boards, first, second),
             "wired: both 2D views on both boards, by number", placed.view.boards.Length + ", "
                 + placed.movableView.boards.Length + " boards");
+        Check(placed.arbiter.puzzleSource == placed.puzzles, "wired: the arbiter on the Chess Puzzles (16.4)",
+            "on " + placed.arbiter.puzzleSource);
         Check(placed.view.lockedBoard == null, "wired: the 2D view left unlocked", "locked");
         Check(PrefabUtility.IsPartOfPrefabInstance(first)
                 && new SerializedObject(second).FindProperty("boardNumber").prefabOverride
@@ -214,6 +219,22 @@ public static class WiringTest {
         Check(!ChessSceneWiring.Report(result, false), "two arbiters: the build would be cancelled", "allowed");
         Object.DestroyImmediate(placed.tables[placed.tables.Count - 1]);
         Object.DestroyImmediate(other.gameObject);
+
+        // Two Chess Puzzles: the arbiter's left empty, naming both; none: left empty, no problem (16.4).
+        ChessPuzzleSource otherPuzzles = Place("Chess Puzzles", scene, new Vector3(4, 0, -4))
+            .GetComponent<ChessPuzzleSource>();
+        otherPuzzles.gameObject.name = "Other Puzzles";
+        Undo.RecordObject(placed.arbiter, "Clear the puzzle source");
+        placed.arbiter.puzzleSource = null;
+        result = ChessSceneWiring.Wire(scene);
+        Check(placed.arbiter.puzzleSource == null && result.problems.Count == 1
+                && result.problems[0].Contains("Other Puzzles") && result.problemObjects[0] == placed.arbiter,
+            "two Chess Puzzles: the arbiter's Puzzle Source left empty, naming both", string.Join(" ", result.problems));
+        Object.DestroyImmediate(otherPuzzles.gameObject);
+        Object.DestroyImmediate(placed.puzzles.gameObject);
+        result = ChessSceneWiring.Wire(scene);
+        Check(placed.arbiter.puzzleSource == null && result.problems.Count == 0,
+            "no Chess Puzzles: the Puzzle Source left empty, no problem", string.Join(" ", result.problems));
 
         // Missing archives: a wall with none of its kind.
         Object.DestroyImmediate(placed.personal.gameObject);

@@ -1,10 +1,13 @@
 using SiggiChessBoard;
 using UdonSharp;
 using UnityEngine;
+using VRC.SDKBase;
 
-// Step 16 test behaviour (PLAN.md section 16): the puzzle data (16.2) and the rating (16.3) with no world objects.
+// Step 16 test behaviour (PLAN.md section 16): the puzzle data (16.2) and the rating (16.3) with no world objects, and
+// the source (16.4) downloading from the real site through the scene's Chess Puzzles.
 // Logs "[PuzzleTest] PASS: <check>" or "[PuzzleTest] FAIL: <check>: <details>" per check, then a summary line.
-// The real files' conversions are spread across frames in Update, so the summary line comes after them.
+// The real files' conversions are spread across frames in Update, and the source's answers come over several seconds,
+// so the summary line comes after both.
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class PuzzleTest : ChessTest {
     protected override string TestName() {
@@ -17,6 +20,8 @@ public class PuzzleTest : ChessTest {
     public TextAsset dailyFile;
     [Tooltip("Conversion work done per frame, in milliseconds.")]
     public float msPerFrame = 20f;
+    [Tooltip("The scene's Chess Puzzles, for the source checks against the real site (16.4).")]
+    public ChessPuzzleSource source;
 
     // Lines copied from the real files (ChessPuzzles 735be58).
     const string MateInOne = "y0dKQ;r1bk3r/ppp2Qpp/8/2b1p1q1/3nB3/8/PPPP1PPP/RNB1K2R w KQ - 3 10;d2d3 g5c1;1530;"
@@ -38,6 +43,7 @@ public class PuzzleTest : ChessTest {
         TestPicking();
         TestDates();
         TestRating();
+        StartSource();
         StartRealFiles();
     }
 
@@ -520,6 +526,139 @@ public class PuzzleTest : ChessTest {
             "puzzle: a puzzle rated below 400 counts as 400");
     }
 
+    // ---- The source, against the real site (16.4) ----
+
+    // The step of the source checks: each request is made when the previous answer has been checked; SourceDone
+    // once they're all checked (or skipped, or timed out).
+    const int SourceDone = 7;
+    int sourceStep = SourceDone;
+    bool realDone;
+    float sourceStarted;
+    int downloadsBefore;
+    string firstRatedId = "";
+    [Tooltip("Seconds the source checks may take before failing (downloads wait about 5 s each).")]
+    public float sourceTimeout = 180f;
+
+    void StartSource() {
+        if (!Utilities.IsValid(source)) {
+            Check(false, "source: assigned", "no Chess Puzzles (Tools > Chess Board > Create Puzzle Test)");
+            sourceStep = SourceDone;
+            return;
+        }
+        sourceStep = 0;
+        sourceStarted = Time.realtimeSinceStartup;
+        downloadsBefore = source.downloadCount;
+        source.RequestRatedPuzzle(this, 1500, "");
+    }
+
+    // Logs the summary once the real files and the source are both done.
+    void FinishIfDone() {
+        if (realDone && sourceStep >= SourceDone && !finished) LogSummary();
+    }
+
+    void CheckSourceTimeout() {
+        if (sourceStep >= SourceDone || Time.realtimeSinceStartup - sourceStarted < sourceTimeout) return;
+        Check(false, "source: answered in time", "no answer to step " + sourceStep + " after " + sourceTimeout + " s");
+        sourceStep = SourceDone;
+        FinishIfDone();
+    }
+
+    // The downloads started since the last call.
+    int NewDownloads() {
+        int count = source.downloadCount - downloadsBefore;
+        downloadsBefore = source.downloadCount;
+        return count;
+    }
+
+    public void _OnPuzzleReady() {
+        if (sourceStep == 0) {
+            int band = ChessPuzzleData._BandFor(1500, source.bandLow, source.bandHigh);
+            Check(source.manifestLoaded && band >= 0, "source: the manifest loaded, with a band for 1500",
+                "loaded " + source.manifestLoaded + ", band " + band);
+            if (band >= 0) {
+                Check(source.bandLow[band] <= 1500 && 1500 <= source.bandHigh[band]
+                        && source.bandLow[band] <= source.puzzleRating && source.puzzleRating <= source.bandHigh[band],
+                    "source: a rated puzzle for 1500 is in the band holding 1500", "puzzle " + source.puzzleId
+                        + " rated " + source.puzzleRating + ", band " + source.bandLow[band] + "-" + source.bandHigh[band]);
+            }
+            CheckInt(source.answerKind, ChessPuzzleSource.KindRated, "source: rated: answered as rated");
+            CheckString(source.puzzleDate, "", "source: rated: no date");
+            Check(source.puzzleId.Length > 0 && source.puzzleSolution.Length >= 2
+                    && source.puzzleSolution.Length == ChessPuzzleData._Words(source.puzzleMoves).Length
+                    && source.puzzleColor == ChessPuzzleData._PuzzleColor(source.puzzleFen),
+                "source: rated: the puzzle with its solution and colour", source.puzzleId + ", "
+                    + source.puzzleSolution.Length + " moves, colour " + source.puzzleColor);
+            CheckInt(NewDownloads(), 2, "source: rated: two downloads (the manifest and a slot)");
+            firstRatedId = source.puzzleId;
+            sourceStep = 1;
+            source.RequestRatedPuzzle(this, 1500, "abcde " + firstRatedId);
+        } else if (sourceStep == 1) {
+            Check(source.puzzleId.Length > 0 && source.puzzleId != firstRatedId,
+                "source: a second rated puzzle, not the recent one", source.puzzleId + " after " + firstRatedId);
+            CheckInt(NewDownloads(), 0, "source: the second puzzle of the band needs no download");
+            sourceStep = 2;
+            source.RequestDailyPuzzle(this, 2026, 12, 7);
+        } else if (sourceStep == 2) {
+            CheckString(source.puzzleId, "V2uuI", "source: the daily puzzle of 2026-12-07");
+            CheckString(source.puzzleDate, "2026-12-07", "source: daily: its date");
+            CheckInt(source.puzzleRating, 1989, "source: daily: its rating");
+            CheckInt(source.puzzleSolution.Length, 6, "source: daily: its six moves");
+            CheckInt(source.puzzleColor, ChessRules.White, "source: daily: solved as White");
+            CheckInt(source.answerKind, ChessPuzzleSource.KindDaily, "source: daily: answered as daily");
+            CheckInt(NewDownloads(), 1, "source: daily: one download (the year)");
+            sourceStep = 3;
+            source.RequestDailyPuzzle(this, 2026, 11, 12);
+        } else {
+            Check(false, "source: step " + sourceStep + " answered with a puzzle", source.puzzleId);
+            NextSourceStep();
+        }
+    }
+
+    public void _OnPuzzleFailed() {
+        if (sourceStep == 3) {
+            CheckInt(source.failReason, ChessPuzzleSource.FailNoPuzzle, "source: a day without a line: no puzzle");
+            CheckInt(NewDownloads(), 0, "source: a day without a line: no download (the year is kept)");
+        } else if (sourceStep == 4) {
+            CheckInt(source.failReason, ChessPuzzleSource.FailNoDay, "source: a year before the daily files: no such day");
+        } else if (sourceStep == 5) {
+            CheckInt(source.failReason, ChessPuzzleSource.FailNoDay, "source: February 30th: no such day");
+        } else {
+            Check(false, "source: step " + sourceStep + " answered", "failed: reason " + source.failReason + " "
+                + source.failError);
+        }
+        NextSourceStep();
+    }
+
+    public void _OnPuzzleYearReady() {
+        if (sourceStep == 6) {
+            CheckInt(source.answerYear, 2026, "source: a daily year: 2026");
+            CheckInt(source.yearIds.Length, 365, "source: a daily year: a day each");
+            CheckString(source.yearIds.Length == 365 ? source.yearIds[ChessPuzzleData._DayIndex(2026, 12, 7)] : "",
+                "V2uuI", "source: a daily year: December 7th");
+            CheckInt(source.answerKind, ChessPuzzleSource.KindDailyYear, "source: a daily year: answered as a year");
+            CheckInt(NewDownloads(), 0, "source: a daily year: no download (kept)");
+        } else {
+            Check(false, "source: step " + sourceStep + " answered with a year", source.answerYear.ToString());
+        }
+        NextSourceStep();
+    }
+
+    // Moves on from a step answered (or failed) to the next request, from step 3 on.
+    void NextSourceStep() {
+        if (sourceStep < 3) sourceStep = 3;
+        sourceStep++;
+        if (sourceStep == 4) {
+            source.RequestDailyPuzzle(this, 2019, 6, 1);
+        } else if (sourceStep == 5) {
+            source.RequestDailyPuzzle(this, 2026, 2, 30);
+        } else if (sourceStep == 6) {
+            source.RequestDailyYear(this, 2026);
+        } else {
+            sourceStep = SourceDone;
+            FinishIfDone();
+        }
+    }
+
     // ---- The real files, spread across frames ----
 
     // 0: the slot's puzzles, 1: the daily file's lines (every line, the days' earlier ones too), 2: done.
@@ -538,7 +677,8 @@ public class PuzzleTest : ChessTest {
     void StartRealFiles() {
         if (slotFile == null || dailyFile == null) {
             Check(false, "real files: assigned", "slotFile or dailyFile missing (Tools > Chess Board > Create Puzzle Test)");
-            LogSummary();
+            realDone = true;
+            FinishIfDone();
             return;
         }
         string[] themes;
@@ -566,6 +706,7 @@ public class PuzzleTest : ChessTest {
     }
 
     void Update() {
+        CheckSourceTimeout();
         if (realPhase >= 2) return;
         frameWatch.Reset();
         frameWatch.Start();
@@ -582,7 +723,8 @@ public class PuzzleTest : ChessTest {
                 if (realIndex >= dailyLines.Length) {
                     FinishRealFile("real daily 2024");
                     realPhase = 2;
-                    LogSummary();
+                    realDone = true;
+                    FinishIfDone();
                     break;
                 }
                 string[] parts = dailyLines[realIndex].Split(new char[] { ';' });
