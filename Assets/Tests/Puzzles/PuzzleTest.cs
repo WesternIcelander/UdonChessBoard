@@ -2,7 +2,7 @@ using SiggiChessBoard;
 using UdonSharp;
 using UnityEngine;
 
-// Step 16 test behaviour (PLAN.md section 16): the puzzle data (16.2) with no world objects.
+// Step 16 test behaviour (PLAN.md section 16): the puzzle data (16.2) and the rating (16.3) with no world objects.
 // Logs "[PuzzleTest] PASS: <check>" or "[PuzzleTest] FAIL: <check>: <details>" per check, then a summary line.
 // The real files' conversions are spread across frames in Update, so the summary line comes after them.
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
@@ -37,6 +37,7 @@ public class PuzzleTest : ChessTest {
         TestConvert();
         TestPicking();
         TestDates();
+        TestRating();
         StartRealFiles();
     }
 
@@ -428,6 +429,95 @@ public class PuzzleTest : ChessTest {
         CheckInt(ChessPuzzleData._StepDay(dayIds, -1, 1), 1, "step day: from before the year, the first");
         CheckInt(ChessPuzzleData._StepDay(dayIds, dayIds.Length, -1), 4, "step day: from after the year, the last");
         CheckInt(ChessPuzzleData._StepDay(dayIds, 2, 1), 4, "step day: from a day without one");
+    }
+
+    // ---- Rating (16.3) ----
+
+    // Whether rating, deviation and volatility are each within its tolerance of the expected ones.
+    void CheckGlicko(bool ok, float r, float d, float s, float er, float ed, float es, float tolerance,
+        float volatilityTolerance, string name) {
+        Check(ok && Mathf.Abs(r - er) <= tolerance && Mathf.Abs(d - ed) <= tolerance
+            && Mathf.Abs(s - es) <= volatilityTolerance, name,
+            "got " + ok + ", " + r.ToString("F4") + " / " + d.ToString("F4") + " / " + s.ToString("F7") + ", expected "
+            + er.ToString("F4") + " / " + ed.ToString("F4") + " / " + es.ToString("F7"));
+    }
+
+    // One rated puzzle, compared with the throwaway Java reference's values (PLAN.md 16.3) to 0.01.
+    void CheckPuzzleResult(float rating, float deviation, float volatility, int puzzleRating, string themes, bool win,
+        float er, float ed, float es, string name) {
+        float r;
+        float d;
+        float s;
+        bool ok = ChessGlicko._PuzzleResult(rating, deviation, volatility, puzzleRating, themes, win, out r, out d,
+            out s);
+        CheckGlicko(ok, r, d, s, er, ed, es, 0.01f, 0.00001f, name);
+    }
+
+    void TestRating() {
+        float r;
+        float d;
+        float s;
+        // Glickman's worked example (his paper rounds to 1464.06 / 151.52 / 0.05999; the exact values are
+        // 1464.0507 / 151.5165 / 0.0599960), with his tau of 0.5.
+        bool ok = ChessGlicko._Update(1500f, 200f, 0.06f, new float[] { 1400f, 1550f, 1700f },
+            new float[] { 30f, 100f, 300f }, new float[] { 1f, 0f, 0f }, 0.5f, out r, out d, out s);
+        CheckGlicko(ok, r, d, s, 1464.06f, 151.52f, 0.05999f, 0.01f, 0.00001f, "glicko: Glickman's example");
+        ok = ChessGlicko._Update(1500f, 500f, 0.09f, new float[] { 1500f }, new float[] { 80f }, new float[] { 1f },
+            ChessGlicko.Tau, out r, out d, out s);
+        CheckGlicko(ok, r, d, s, 1736.8459f, 291.3753f, 0.0899946f, 0.01f, 0.00001f, "glicko: one win, uncapped");
+        ok = ChessGlicko._Update(1500f, 200f, 0.06f, new float[0], new float[0], new float[0], 0.5f, out r, out d,
+            out s);
+        Check(!ok && r == 1500f && d == 200f && s == 0.06f, "glicko: refused with no opponents", "accepted");
+        ok = ChessGlicko._Update(1500f, 200f, 0.06f, new float[] { 1400f }, new float[] { 30f, 40f },
+            new float[] { 1f }, 0.5f, out r, out d, out s);
+        Check(!ok, "glicko: refused with arrays of different lengths", "accepted");
+
+        // Weights.
+        string obvious = "hangingPiece mate mateIn1 oneMove opening";
+        string hinting = "crushing endgame long queenEndgame";
+        string nonHinting = "endgame long middlegame";
+        Check(ChessGlicko._PuzzleWeight(obvious, true) == 0.1f && ChessGlicko._PuzzleWeight(obvious, false) == 0.4f,
+            "weight: obvious (mate) 0.1 / 0.4", "got " + ChessGlicko._PuzzleWeight(obvious, true));
+        Check(ChessGlicko._PuzzleWeight("advantage castling defensiveMove long middlegame skewer", true) == 0.1f
+            && ChessGlicko._PuzzleWeight("crushing enPassant endgame short", false) == 0.4f
+            && ChessGlicko._PuzzleWeight("backRankMate long", true) == 0.1f,
+            "weight: castling, en passant and a named mate are obvious", "aren't");
+        Check(ChessGlicko._PuzzleWeight(hinting, true) == 0.2f && ChessGlicko._PuzzleWeight(hinting, false) == 0.7f,
+            "weight: hinting 0.2 / 0.7", "got " + ChessGlicko._PuzzleWeight(hinting, true));
+        Check(ChessGlicko._PuzzleWeight(nonHinting, true) == 0.7f
+            && ChessGlicko._PuzzleWeight(nonHinting, false) == 0.8f,
+            "weight: only non-hinting 0.7 / 0.8", "got " + ChessGlicko._PuzzleWeight(nonHinting, true));
+        Check(ChessGlicko._PuzzleWeight("master masterVsMaster superGM rookEndgame veryLong", true) == 0.7f
+            && ChessGlicko._PuzzleWeight("", false) == 0.8f && ChessGlicko._PuzzleWeight(null, true) == 0.7f,
+            "weight: master, endgame kinds and no themes are non-hinting", "aren't");
+
+        // Single puzzles against the Java reference.
+        CheckPuzzleResult(1500f, 500f, 0.09f, 1500, obvious, true, 1523.6846f, 479.1375f, 0.0899995f,
+            "puzzle: new player, obvious, win");
+        CheckPuzzleResult(1500f, 500f, 0.09f, 1500, obvious, false, 1405.2616f, 416.5501f, 0.0899978f,
+            "puzzle: new player, obvious, loss");
+        CheckPuzzleResult(1700f, 80f, 0.06f, 1900, hinting, true, 1705.2721f, 79.8398f, 0.0600020f,
+            "puzzle: hinting, win against a higher rating");
+        CheckPuzzleResult(1700f, 80f, 0.06f, 1900, hinting, false, 1693.9546f, 79.4389f, 0.0599976f,
+            "puzzle: hinting, loss against a higher rating");
+        CheckPuzzleResult(2000f, 60f, 0.05f, 1200, nonHinting, true, 2000.1633f, 60.4105f, 0.0499999f,
+            "puzzle: non-hinting, win against a lower rating");
+        CheckPuzzleResult(2000f, 60f, 0.05f, 1200, nonHinting, false, 1983.8020f, 60.4695f, 0.0500127f,
+            "puzzle: non-hinting, loss against a lower rating");
+        CheckPuzzleResult(420f, 120f, 0.09f, 380, nonHinting, false, 404.0000f, 115.7400f, 0.0900001f,
+            "puzzle: the result capped at 400 before blending");
+        CheckPuzzleResult(3990f, 45f, 0.06f, 3990, nonHinting, true, 3994.0985f, 45.5688f, 0.0599999f,
+            "puzzle: near the top");
+        CheckPuzzleResult(1500f, 45f, 0.03f, 1500, nonHinting, true, 1503.9445f, 45.0000f, 0.0300000f,
+            "puzzle: deviation kept at 45");
+        CheckPuzzleResult(1800f, 50f, 0.1f, 600, nonHinting, false, 1787.5074f, 52.3492f, 0.1000000f,
+            "puzzle: volatility capped at 0.1");
+        CheckPuzzleResult(3999f, 45f, 0.06f, 3999, nonHinting, true, 4000.0000f, 45.5688f, 0.0599999f,
+            "puzzle: rating kept at 4000");
+        CheckPuzzleResult(400f, 100f, 0.09f, 400, hinting, false, 400.0000f, 98.1844f, 0.0899989f,
+            "puzzle: rating kept at 400");
+        CheckPuzzleResult(1500f, 500f, 0.09f, 300, obvious, true, 1500.2961f, 499.6105f, 0.0900000f,
+            "puzzle: a puzzle rated below 400 counts as 400");
     }
 
     // ---- The real files, spread across frames ----
