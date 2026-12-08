@@ -1,0 +1,532 @@
+using SiggiChessBoard;
+using UdonSharp;
+using UnityEngine;
+
+// Step 16 test behaviour (PLAN.md section 16): the puzzle data (16.2) with no world objects.
+// Logs "[PuzzleTest] PASS: <check>" or "[PuzzleTest] FAIL: <check>: <details>" per check, then a summary line.
+// The real files' conversions are spread across frames in Update, so the summary line comes after them.
+[UdonBehaviourSyncMode(BehaviourSyncMode.None)]
+public class PuzzleTest : ChessTest {
+    protected override string TestName() {
+        return "PuzzleTest";
+    }
+
+    [Tooltip("A real data slot of the ChessPuzzles site (d/04200.txt, copied as slot-04200.txt).")]
+    public TextAsset slotFile;
+    [Tooltip("A real daily year of the ChessPuzzles site (daily/2024.txt, copied as daily-2024.txt).")]
+    public TextAsset dailyFile;
+    [Tooltip("Conversion work done per frame, in milliseconds.")]
+    public float msPerFrame = 20f;
+
+    // Lines copied from the real files (ChessPuzzles 735be58).
+    const string MateInOne = "y0dKQ;r1bk3r/ppp2Qpp/8/2b1p1q1/3nB3/8/PPPP1PPP/RNB1K2R w KQ - 3 10;d2d3 g5c1;1530;"
+        + "hangingPiece mate mateIn1 oneMove opening";
+    const string UnderPromotion = "ll2pI;6k1/4Q1p1/2p5/P7/3P4/2K2p1P/5q2/8 b - - 1 36;f2e2 e7e2 f3e2 c3d2 e2e1r d2e1;"
+        + "1545;crushing endgame long queenEndgame";
+    const string Castling = "Q2dmC;4k2r/5ppp/p2qpn2/1B1p4/1P1P4/2r1P2P/5PP1/R2QK2R b KQk - 0 18;"
+        + "a6b5 a1a8 e8e7 a8h8 d6b4 e1g1;1515;advantage castling defensiveMove long middlegame skewer";
+    const string EnPassant = "84wG7;2r3k1/1b1q1pp1/1B1p3p/4p2P/1p1NP3/1B4Q1/PP3PP1/6K1 b - - 1 28;e5d4 b6d4 g7g5 h5g6;"
+        + "1507;crushing enPassant endgame short";
+    const string DailyPromotion = "2026-12-07;V2uuI;r3Rr1k/ppp2Ppp/5b2/3b4/2B5/8/PPP3PP/4R1K1 b - - 1 19;"
+        + "d5c4 e8a8 f8a8 e1e8 a8e8 f7e8q;1989;advancedPawn advantage clearance endgame long pin promotion";
+
+    void Start() {
+        TestManifest();
+        TestDataFile();
+        TestDailyFile();
+        TestConvert();
+        TestPicking();
+        TestDates();
+        StartRealFiles();
+    }
+
+    // The fields of a data line (id;fen;moves;rating;themes).
+    string Field(string line, int index) {
+        return line.Split(new char[] { ';' })[index];
+    }
+
+    // ---- The manifest ----
+
+    void TestManifest() {
+        string text = "#m1\r\nbuilt 2026-12-07\r\nsource lichess_db_puzzle 2026-12-01T20:55:29Z\r\n"
+            + "rating 350 399 slots 0 19\r\nrating 1000 1049 slots 10 12 20 21\r\nfuture key 1 2\r\n"
+            + "rating 2900 3199 slots 7780 39999\r\ndaily 2020 2026\r\n";
+        int[] low, high, ranges, start, end;
+        int first, last, skipped;
+        string built;
+        bool ok = ChessPuzzleData._ParseManifest(text, out low, out high, out ranges, out start, out end, out first,
+            out last, out built, out skipped);
+        Check(ok, "manifest: parsed (CRLF)", "refused");
+        CheckInt(low.Length, 3, "manifest: three bands, the unknown keys skipped");
+        CheckInt(skipped, 0, "manifest: nothing malformed");
+        CheckString(built, "2026-12-07", "manifest: built");
+        CheckInt(first, 2020, "manifest: daily first");
+        CheckInt(last, 2026, "manifest: daily last");
+        if (low.Length == 3) {
+            Check(low[0] == 350 && high[0] == 399 && low[1] == 1000 && high[1] == 1049 && low[2] == 2900
+                    && high[2] == 3199, "manifest: band ratings", "got " + low[0] + "-" + high[0] + ", " + low[1] + "-"
+                    + high[1] + ", " + low[2] + "-" + high[2]);
+            CheckInt(ranges.Length, 4, "manifest: band range index has one more entry than bands");
+            Check(ranges[0] == 0 && ranges[1] == 1 && ranges[2] == 3 && ranges[3] == 4, "manifest: band range index",
+                "got " + ranges[0] + " " + ranges[1] + " " + ranges[2] + " " + ranges[3]);
+            Check(start.Length == 4 && start[0] == 0 && end[0] == 19 && start[1] == 10 && end[1] == 12 && start[2] == 20
+                && end[2] == 21 && start[3] == 7780 && end[3] == 39999, "manifest: slot ranges",
+                "got " + start.Length + " ranges");
+        }
+
+        // LF, and every malformed line of each key it knows.
+        text = "#m1\nrating 400 449 slots 20 46\nrating 450 400 slots 1 2\nrating 1 2 slots 5\nrating 1 2 slot 1 2\n"
+            + "rating 1 2 slots 3 1\nrating 1 2 slots 0 40000\nrating x 2 slots 1 2\nrating 1 2 slots 1 2 3\n"
+            + "rating 1 2\ndaily 2026 2020\ndaily 2020\nbuilt 2026-13-01\nbuilt\n\n";
+        ok = ChessPuzzleData._ParseManifest(text, out low, out high, out ranges, out start, out end, out first,
+            out last, out built, out skipped);
+        Check(ok, "manifest malformed lines: parsed", "refused");
+        CheckInt(low.Length, 1, "manifest malformed lines: only the good band");
+        CheckInt(skipped, 12, "manifest malformed lines: each malformed line skipped");
+        Check(first > last, "manifest malformed lines: no daily years", "got " + first + " to " + last);
+        CheckString(built, "", "manifest malformed lines: no built date");
+
+        ok = ChessPuzzleData._ParseManifest("#m2\nrating 400 449 slots 20 46\n", out low, out high, out ranges,
+            out start, out end, out first, out last, out built, out skipped);
+        Check(!ok && low.Length == 0, "manifest: another format refused", "accepted");
+        ok = ChessPuzzleData._ParseManifest("", out low, out high, out ranges, out start, out end, out first,
+            out last, out built, out skipped);
+        Check(!ok, "manifest: empty text refused", "accepted");
+    }
+
+    // ---- Data and daily files ----
+
+    void TestDataFile() {
+        string text = "#v1\n" + MateInOne + "\n" + UnderPromotion + "\n" + Castling + "\n" + EnPassant + "\n";
+        string[] ids, fens, moves, themes;
+        int[] ratings;
+        int skipped;
+        int count = ChessPuzzleData._ParseData(text, out ids, out fens, out moves, out ratings, out themes, out skipped);
+        CheckInt(count, 4, "data: four puzzles");
+        CheckInt(skipped, 0, "data: nothing skipped");
+        if (count == 4) {
+            CheckString(ids[1], "ll2pI", "data: id");
+            CheckString(fens[1], "6k1/4Q1p1/2p5/P7/3P4/2K2p1P/5q2/8 b - - 1 36", "data: fen");
+            CheckString(moves[1], "f2e2 e7e2 f3e2 c3d2 e2e1r d2e1", "data: moves");
+            CheckInt(ratings[1], 1545, "data: rating");
+            CheckString(themes[1], "crushing endgame long queenEndgame", "data: themes");
+            CheckString(ids[3], "84wG7", "data: the last line");
+        }
+
+        // A malformed line of each kind, between good ones; CRLF, no final line end.
+        text = "#v1\r\n" + MateInOne + "\r\n"
+            + "aaaaa;8/8/8/8/8/8/8/8 w - - 0 1;e2e4 e7e5;1500\r\n" // a field missing
+            + "bbbbb;8/8/8/8/8/8/8/8 w - - 0 1;e2e4 e7e5;1500;mate;extra\r\n" // a field too many
+            + "ccccc;8/8/8/8/8/8/8/8 w - - 0 1;e2e4 e7e5;15x0;mate\r\n" // rating not a number
+            + "ddddd;8/8/8/8/8/8/8/8 w - - 0 1;e2e4 e7e5;-15;mate\r\n" // negative rating
+            + ";8/8/8/8/8/8/8/8 w - - 0 1;e2e4 e7e5;1500;mate\r\n" // no id
+            + "ee ee;8/8/8/8/8/8/8/8 w - - 0 1;e2e4 e7e5;1500;mate\r\n" // id with a space
+            + "fffff;;e2e4 e7e5;1500;mate\r\n" // no fen
+            + "ggggg;8/8/8/8/8/8/8/8 w - - 0 1; ;1500;mate\r\n" // no moves
+            + "\r\n" // empty line
+            + EnPassant;
+        count = ChessPuzzleData._ParseData(text, out ids, out fens, out moves, out ratings, out themes, out skipped);
+        CheckInt(count, 2, "data malformed lines: the two good puzzles");
+        CheckInt(skipped, 9, "data malformed lines: each malformed line skipped");
+        Check(count == 2 && ids[0] == "y0dKQ" && ids[1] == "84wG7" && themes[1] == "crushing enPassant endgame short",
+            "data malformed lines: the good ones read, CR removed", "got " + count);
+
+        count = ChessPuzzleData._ParseData("#v2\n" + MateInOne + "\n", out ids, out fens, out moves, out ratings,
+            out themes, out skipped);
+        Check(count == -1 && ids.Length == 0, "data: another format refused", "got " + count);
+        count = ChessPuzzleData._ParseData("#v1\n", out ids, out fens, out moves, out ratings, out themes, out skipped);
+        CheckInt(count, 0, "data: header only, no puzzles");
+    }
+
+    void TestDailyFile() {
+        string text = "#d1\n"
+            + "2024-01-01;first;" + Field(MateInOne, 1) + ";" + Field(MateInOne, 2) + ";1530;mateIn1\n"
+            + "2024-02-29;" + MateInOne + "\n"
+            + "2024-06-26;older;" + Field(Castling, 1) + ";" + Field(Castling, 2) + ";1515;castling\n"
+            + "2024-06-26;" + Castling + "\n"
+            + "2024-02-30;" + EnPassant + "\n" // not a day
+            + "2023-06-27;" + EnPassant + "\n" // another year
+            + "2024-6-27;" + EnPassant + "\n" // not yyyy-mm-dd
+            + "2024-06-28;84wG7;fen;moves\n" // fields missing
+            + "2024-12-31;" + UnderPromotion + "\n";
+        string[] ids, fens, moves, themes;
+        int[] ratings;
+        int skipped;
+        int count = ChessPuzzleData._ParseDaily(text, 2024, out ids, out fens, out moves, out ratings, out themes,
+            out skipped);
+        CheckInt(count, 4, "daily: four days with a puzzle");
+        CheckInt(skipped, 4, "daily: each malformed line skipped");
+        CheckInt(ids.Length, 366, "daily: one entry per day of a leap year");
+        if (ids.Length == 366) {
+            CheckString(ids[0], "first", "daily: January 1st");
+            CheckString(ids[59], "y0dKQ", "daily: February 29th");
+            CheckString(ids[ChessPuzzleData._DayIndex(2024, 6, 26)], "Q2dmC", "daily: a day's last line wins");
+            CheckString(fens[ChessPuzzleData._DayIndex(2024, 6, 26)], Field(Castling, 1), "daily: the last line's fen");
+            CheckInt(ratings[ChessPuzzleData._DayIndex(2024, 6, 26)], 1515, "daily: the last line's rating");
+            CheckString(ids[365], "ll2pI", "daily: December 31st");
+            CheckString(themes[365], "crushing endgame long queenEndgame", "daily: themes");
+            CheckString(ids[ChessPuzzleData._DayIndex(2024, 6, 27)], "", "daily: a day without a line has none");
+            CheckInt(ratings[1], -1, "daily: a day without a line has rating -1");
+        }
+
+        count = ChessPuzzleData._ParseDaily("#d1\n2023-02-29;" + MateInOne + "\n2023-03-01;" + MateInOne + "\n", 2023,
+            out ids, out fens, out moves, out ratings, out themes, out skipped);
+        Check(count == 1 && skipped == 1 && ids.Length == 365 && ids[59] == "y0dKQ",
+            "daily: February 29th refused in a common year", "got " + count + ", skipped " + skipped);
+        count = ChessPuzzleData._ParseDaily(DailyPromotion, 2026, out ids, out fens, out moves, out ratings, out themes,
+            out skipped);
+        Check(count == -1 && ids.Length == 365 && ids[0] == "", "daily: a file without its header refused",
+            "got " + count);
+    }
+
+    // ---- Moves ----
+
+    void TestConvert() {
+        int[] solution;
+        int color;
+
+        // Mate in one: White to move in the FEN, so the player is Black, and the second move mates.
+        bool ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), Field(MateInOne, 2), out solution, out color);
+        Check(ok && solution.Length == 2, "convert mate in one: two moves", "got " + ok + ", " + solution.Length);
+        CheckInt(color, ChessRules.Black, "convert mate in one: solved for Black");
+        CheckInt(ChessPuzzleData._PuzzleColor(Field(MateInOne, 1)), ChessRules.Black, "puzzle color: Black");
+        if (ok && solution.Length == 2) {
+            Check(solution[0] == FindMove(Field(MateInOne, 1), ChessRules.D2, ChessRules.D3, ChessRules.NoPieceType),
+                "convert mate in one: the opponent's move", "got " + solution[0]);
+            byte[] board = new byte[64];
+            int[] state = new int[ChessPosition.StateLength];
+            int halfmove, fullmove;
+            ChessFen.ParseFen(Field(MateInOne, 1), board, state, out halfmove, out fullmove);
+            ChessPosition.MakeMove(board, state, solution[0]);
+            ChessPosition.MakeMove(board, state, solution[1]);
+            int[] moves = new int[ChessMoves.MaxMoves];
+            int legal = ChessMoves.GenerateLegalMoves(board, state, moves, true);
+            CheckInt(ChessMoves.PositionStatus(board, state, legal, true), ChessMoves.StatusCheckmate,
+                "convert mate in one: the solution mates");
+            Check(ChessRules.MoveTo(solution[1]) == ChessRules.C1
+                    && ChessRules.MovePieceType(solution[1]) == ChessRules.Queen
+                    && ChessRules.MoveCaptured(solution[1]) == ChessRules.Bishop,
+                "convert mate in one: the queen takes on c1", "got " + solution[1]);
+        }
+
+        // Under-promotion to a rook (the fifth character), Black solving from a position with White to move.
+        ok = ChessPuzzleData._ConvertMoves(Field(UnderPromotion, 1), Field(UnderPromotion, 2), out solution, out color);
+        Check(ok && solution.Length == 6, "convert promotion: six moves", "got " + ok + ", " + solution.Length);
+        CheckInt(color, ChessRules.White, "convert promotion: solved for White");
+        if (ok && solution.Length == 6) {
+            Check(ChessRules.MoveFrom(solution[4]) == ChessRules.E2 && ChessRules.MoveTo(solution[4]) == ChessRules.E1
+                    && ChessRules.MovePromotion(solution[4]) == ChessRules.Rook,
+                "convert promotion: e2e1r promotes to a rook", "got promotion " + ChessRules.MovePromotion(solution[4]));
+            CheckInt(ChessRules.MovePromotion(solution[0]), ChessRules.NoPieceType, "convert promotion: others don't promote");
+        }
+        ok = ChessPuzzleData._ConvertMoves(Field(UnderPromotion, 1), "f2e2 e7e2 f3e2 c3d2 e2e1 d2e1", out solution,
+            out color);
+        Check(!ok && solution.Length == 0 && color == ChessRules.NoColor,
+            "convert promotion: refused without the fifth character", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(UnderPromotion, 1), "f2e2 e7e2 f3e2 c3d2 e2e1k d2e1", out solution,
+            out color);
+        Check(!ok, "convert promotion: refused promoting to a king", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(UnderPromotion, 1), "f2e2q e7e2", out solution, out color);
+        Check(!ok, "convert promotion: refused a fifth character on a move that doesn't promote", "accepted");
+
+        // Promotion to a queen as the last move (the daily puzzle of 2026-12-07).
+        string dailyFen = DailyPromotion.Split(new char[] { ';' })[2];
+        string dailyMoves = DailyPromotion.Split(new char[] { ';' })[3];
+        ok = ChessPuzzleData._ConvertMoves(dailyFen, dailyMoves, out solution, out color);
+        Check(ok && solution.Length == 6 && ChessRules.MovePromotion(solution[5]) == ChessRules.Queen
+                && ChessRules.MoveCaptured(solution[5]) == ChessRules.Rook,
+            "convert daily: f7e8q promotes to a queen, taking a rook", "got " + ok);
+        CheckInt(color, ChessRules.White, "convert daily: solved for White");
+
+        // Castling, written as the king's move (e1g1), packed onto the rook's square.
+        ok = ChessPuzzleData._ConvertMoves(Field(Castling, 1), Field(Castling, 2), out solution, out color);
+        Check(ok && solution.Length == 6, "convert castling: six moves", "got " + ok + ", " + solution.Length);
+        CheckInt(color, ChessRules.White, "convert castling: solved for White");
+        if (ok && solution.Length == 6) {
+            Check(ChessRules.MoveIsCastle(solution[5]) && ChessRules.MoveFrom(solution[5]) == ChessRules.E1
+                    && ChessRules.MoveTo(solution[5]) == ChessRules.H1,
+                "convert castling: e1g1 is the king-side castle, onto h1", "got " + solution[5]);
+            Check(!ChessRules.MoveIsCastle(solution[2]), "convert castling: Ke7 isn't a castle", "is");
+        }
+        ok = ChessPuzzleData._ConvertMoves(Field(Castling, 1), "a6b5 a1a8 e8e7 a8h8 d6b4 e1h1", out solution, out color);
+        Check(ok && ChessRules.MoveIsCastle(solution[5]), "convert castling: the king onto its rook (e1h1) too",
+            "refused");
+        ok = ChessPuzzleData._ConvertMoves(Field(Castling, 1), "a6b5 a1a8 e8e7 a8h8 d6b4 e1c1", out solution, out color);
+        Check(!ok, "convert castling: queen-side refused without its right's rook", "accepted");
+
+        // En passant.
+        ok = ChessPuzzleData._ConvertMoves(Field(EnPassant, 1), Field(EnPassant, 2), out solution, out color);
+        Check(ok && solution.Length == 4, "convert en passant: four moves", "got " + ok + ", " + solution.Length);
+        CheckInt(color, ChessRules.White, "convert en passant: solved for White");
+        if (ok && solution.Length == 4) {
+            Check(ChessRules.IsEnPassantCapture(solution[3]) && ChessRules.MoveTo(solution[3]) == ChessRules.G6,
+                "convert en passant: h5g6 takes en passant", "got " + solution[3]);
+            Check(ChessRules.IsDoublePush(solution[2]), "convert en passant: g7g5 is a double push", "isn't");
+        }
+
+        // Refused whole: an illegal move anywhere, one move only, a bad FEN, a malformed word.
+        ok = ChessPuzzleData._ConvertMoves(Field(EnPassant, 1), "e5d4 b6d4 g7g5 h5h6", out solution, out color);
+        Check(!ok && solution.Length == 0, "convert: refused with an illegal last move", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(EnPassant, 1), "e5d4 b6d4 f7f6 h5g6", out solution, out color);
+        Check(!ok, "convert: refused en passant without the double push", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "d7d6 g5c1", out solution, out color);
+        Check(!ok, "convert: refused with the wrong side's first move", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "d2d3", out solution, out color);
+        Check(!ok, "convert: refused with one move only", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "", out solution, out color);
+        Check(!ok, "convert: refused with no moves", "accepted");
+        ok = ChessPuzzleData._ConvertMoves("r1bk3r/ppp2Qpp/8 w KQ - 3 10", Field(MateInOne, 2), out solution, out color);
+        Check(!ok && color == ChessRules.NoColor, "convert: refused with a bad FEN", "accepted");
+        CheckInt(ChessPuzzleData._PuzzleColor("not a fen"), ChessRules.NoColor, "puzzle color: none for a bad FEN");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "d2d3 g5c1+", out solution, out color);
+        Check(!ok, "convert: refused a word of the wrong length", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "d2d3 i5c1", out solution, out color);
+        Check(!ok, "convert: refused a square off the board", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "D2D3 g5c1", out solution, out color);
+        Check(!ok, "convert: refused uppercase squares", "accepted");
+        ok = ChessPuzzleData._ConvertMoves(Field(MateInOne, 1), "  d2d3   g5c1 ", out solution, out color);
+        Check(ok && solution.Length == 2, "convert: extra spaces ignored", "refused");
+    }
+
+    // The legal move from from to to (promoting to promotion) in fen's position, 0 for none.
+    int FindMove(string fen, int from, int to, int promotion) {
+        byte[] board = new byte[64];
+        int[] state = new int[ChessPosition.StateLength];
+        int halfmove, fullmove;
+        if (!ChessFen.ParseFen(fen, board, state, out halfmove, out fullmove)) return 0;
+        int[] moves = new int[ChessMoves.MaxMoves];
+        int count = ChessMoves.GenerateLegalMoves(board, state, moves, true);
+        for (int i = 0; i < count; i++) {
+            if (ChessRules.MoveFrom(moves[i]) == from && ChessRules.MoveTo(moves[i]) == to
+                && ChessRules.MovePromotion(moves[i]) == promotion) return moves[i];
+        }
+        return 0;
+    }
+
+    // ---- Picking ----
+
+    void TestPicking() {
+        int[] low, high, ranges, start, end;
+        int first, last, skipped;
+        string built;
+        ChessPuzzleData._ParseManifest("#m1\nrating 400 449 slots 0 9\nrating 450 499 slots 10 12 20 21 30 30\n"
+            + "rating 601 649 slots 40 49\n", out low, out high, out ranges, out start, out end, out first, out last,
+            out built, out skipped);
+        CheckInt(ChessPuzzleData._BandFor(420, low, high), 0, "band: inside the first");
+        CheckInt(ChessPuzzleData._BandFor(450, low, high), 1, "band: a band's lowest rating");
+        CheckInt(ChessPuzzleData._BandFor(499, low, high), 1, "band: a band's highest rating");
+        CheckInt(ChessPuzzleData._BandFor(100, low, high), 0, "band: below every band, the lowest");
+        CheckInt(ChessPuzzleData._BandFor(3000, low, high), 2, "band: above every band, the highest");
+        CheckInt(ChessPuzzleData._BandFor(540, low, high), 1, "band: in a gap, the nearer below");
+        CheckInt(ChessPuzzleData._BandFor(580, low, high), 2, "band: in a gap, the nearer above");
+        CheckInt(ChessPuzzleData._BandFor(550, low, high), 1, "band: in a gap halfway, the lower");
+        CheckInt(ChessPuzzleData._BandFor(1500, new int[0], new int[0]), -1, "band: none without bands");
+
+        CheckInt(ChessPuzzleData._SlotCount(1, ranges, start, end), 6, "slots: count over three ranges");
+        CheckInt(ChessPuzzleData._SlotAt(1, 0, ranges, start, end), 10, "slots: the first");
+        CheckInt(ChessPuzzleData._SlotAt(1, 2, ranges, start, end), 12, "slots: the end of the first range");
+        CheckInt(ChessPuzzleData._SlotAt(1, 3, ranges, start, end), 20, "slots: the start of the second range");
+        CheckInt(ChessPuzzleData._SlotAt(1, 5, ranges, start, end), 30, "slots: the last");
+        CheckInt(ChessPuzzleData._SlotAt(1, 6, ranges, start, end), -1, "slots: none past the last");
+        CheckInt(ChessPuzzleData._SlotAt(1, -1, ranges, start, end), -1, "slots: none before the first");
+        bool inBand = true;
+        bool sawLast = false;
+        for (int i = 0; i < 200; i++) {
+            int slot = ChessPuzzleData._RandomSlot(1, ranges, start, end);
+            if (!((slot >= 10 && slot <= 12) || slot == 20 || slot == 21 || slot == 30)) inBand = false;
+            if (slot == 30) sawLast = true;
+        }
+        Check(inBand, "slots: random slots in the band's ranges", "one outside");
+        Check(sawLast, "slots: random slots reach the last", "slot 30 not picked in 200 tries");
+
+        string[] ids = new string[] { "abc", "ab", "xyz", "Q2dmC", "abcd" };
+        string recent = "abc Q2dmC zzz";
+        Check(ChessPuzzleData._IsRecent(recent, "abc") && ChessPuzzleData._IsRecent(recent, "Q2dmC")
+            && ChessPuzzleData._IsRecent(recent, "zzz"), "recent: the ids in it", "one missing");
+        Check(!ChessPuzzleData._IsRecent(recent, "ab") && !ChessPuzzleData._IsRecent(recent, "abcd")
+            && !ChessPuzzleData._IsRecent(recent, "q2dmc") && !ChessPuzzleData._IsRecent("", "abc"),
+            "recent: not a part of an id, nor another case", "found");
+        CheckInt(ChessPuzzleData._FreshCount(ids, recent), 3, "fresh: three not recent");
+        CheckInt(ChessPuzzleData._FreshAt(ids, recent, 0), 1, "fresh: the first");
+        CheckInt(ChessPuzzleData._FreshAt(ids, recent, 1), 2, "fresh: the second");
+        CheckInt(ChessPuzzleData._FreshAt(ids, recent, 2), 4, "fresh: the third");
+        CheckInt(ChessPuzzleData._FreshAt(ids, recent, 3), -1, "fresh: none past them");
+        bool fresh = true;
+        bool sawAll = true;
+        bool[] seen = new bool[ids.Length];
+        for (int i = 0; i < 100; i++) {
+            int index = ChessPuzzleData._RandomFresh(ids, recent);
+            if (index < 0 || ChessPuzzleData._IsRecent(recent, ids[index])) fresh = false;
+            else seen[index] = true;
+        }
+        if (!seen[1] || !seen[2] || !seen[4]) sawAll = false;
+        Check(fresh, "fresh: random picks never recent", "a recent one picked");
+        Check(sawAll, "fresh: random picks reach each fresh one", "one never picked in 100 tries");
+        CheckInt(ChessPuzzleData._RandomFresh(ids, "abc ab xyz Q2dmC abcd"), -1, "fresh: none when all are recent");
+        CheckInt(ChessPuzzleData._RandomFresh(new string[0], ""), -1, "fresh: none from no ids");
+    }
+
+    // ---- Dates ----
+
+    void TestDates() {
+        Check(ChessPuzzleData._IsLeapYear(2024) && ChessPuzzleData._IsLeapYear(2000) && !ChessPuzzleData._IsLeapYear(1900)
+            && !ChessPuzzleData._IsLeapYear(2023) && !ChessPuzzleData._IsLeapYear(2100), "dates: leap years",
+            "one wrong");
+        CheckInt(ChessPuzzleData._DaysInYear(2024), 366, "dates: days in a leap year");
+        CheckInt(ChessPuzzleData._DaysInYear(2025), 365, "dates: days in a common year");
+        CheckInt(ChessPuzzleData._DaysInMonth(2024, 2), 29, "dates: February in a leap year");
+        CheckInt(ChessPuzzleData._DaysInMonth(2100, 2), 28, "dates: February in 2100");
+        CheckInt(ChessPuzzleData._DaysInMonth(2026, 4), 30, "dates: April");
+        CheckInt(ChessPuzzleData._DaysInMonth(2026, 12), 31, "dates: December");
+        CheckInt(ChessPuzzleData._DaysInMonth(2026, 13), 0, "dates: no month 13");
+
+        CheckInt(ChessPuzzleData._Weekday(1970, 1, 1), 4, "weekday: 1970-01-01 a Thursday");
+        CheckInt(ChessPuzzleData._Weekday(2000, 1, 1), 6, "weekday: 2000-01-01 a Saturday");
+        CheckInt(ChessPuzzleData._Weekday(2024, 2, 29), 4, "weekday: 2024-02-29 a Thursday");
+        CheckInt(ChessPuzzleData._Weekday(2026, 12, 8), 2, "weekday: 2026-12-08 a Tuesday");
+        CheckInt(ChessPuzzleData._Weekday(2020, 3, 1), 0, "weekday: 2020-03-01 a Sunday");
+        CheckInt(ChessPuzzleData._Weekday(1969, 12, 31), 3, "weekday: 1969-12-31 a Wednesday");
+        CheckInt(ChessPuzzleData._FirstWeekday(2026, 12), 2, "weekday: December 2026 starts on a Tuesday");
+        CheckInt(ChessPuzzleData._FirstWeekday(2026, 2), 0, "weekday: February 2026 starts on a Sunday");
+        CheckInt(ChessPuzzleData._FirstWeekday(2099, 12), 2, "weekday: December 2099 starts on a Tuesday");
+        CheckInt(ChessPuzzleData._DaysSinceEpoch(2026, 12, 8) - ChessPuzzleData._DaysSinceEpoch(2024, 12, 8), 730,
+            "dates: two years over a common February");
+
+        CheckInt(ChessPuzzleData._DayIndex(2024, 1, 1), 0, "day index: January 1st");
+        CheckInt(ChessPuzzleData._DayIndex(2024, 3, 1), 60, "day index: March 1st in a leap year");
+        CheckInt(ChessPuzzleData._DayIndex(2023, 3, 1), 59, "day index: March 1st in a common year");
+        CheckInt(ChessPuzzleData._DayIndex(2024, 12, 31), 365, "day index: December 31st in a leap year");
+        int month, day;
+        bool ok = ChessPuzzleData._DateOfDayIndex(2024, 59, out month, out day);
+        Check(ok && month == 2 && day == 29, "day index: back to February 29th", "got " + month + "/" + day);
+        ok = ChessPuzzleData._DateOfDayIndex(2023, 364, out month, out day);
+        Check(ok && month == 12 && day == 31, "day index: back to December 31st", "got " + month + "/" + day);
+        ok = ChessPuzzleData._DateOfDayIndex(2023, 365, out month, out day);
+        Check(!ok, "day index: none past a common year", "got " + month + "/" + day);
+        ok = ChessPuzzleData._DateOfDayIndex(2023, -1, out month, out day);
+        Check(!ok, "day index: none before the year", "got " + month + "/" + day);
+
+        int year;
+        ok = ChessPuzzleData._ParseDate("2024-02-29", out year, out month, out day);
+        Check(ok && year == 2024 && month == 2 && day == 29, "date text: parsed", "got " + ok);
+        Check(!ChessPuzzleData._ParseDate("2023-02-29", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate("2024-04-31", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate("2024-00-10", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate("2024-2-09", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate("2024/02/09", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate("2024-02-0x", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate("", out year, out month, out day)
+            && !ChessPuzzleData._ParseDate(null, out year, out month, out day),
+            "date text: not a day refused", "one accepted");
+        CheckString(ChessPuzzleData._DateText(2024, 2, 9), "2024-02-09", "date text: written");
+
+        string[] dayIds = new string[] { "", "a", "", "", "b", "" };
+        CheckInt(ChessPuzzleData._StepDay(dayIds, 1, 1), 4, "step day: next with a puzzle");
+        CheckInt(ChessPuzzleData._StepDay(dayIds, 4, 1), -1, "step day: none after the last");
+        CheckInt(ChessPuzzleData._StepDay(dayIds, 4, -1), 1, "step day: previous with a puzzle");
+        CheckInt(ChessPuzzleData._StepDay(dayIds, 1, -1), -1, "step day: none before the first");
+        CheckInt(ChessPuzzleData._StepDay(dayIds, -1, 1), 1, "step day: from before the year, the first");
+        CheckInt(ChessPuzzleData._StepDay(dayIds, dayIds.Length, -1), 4, "step day: from after the year, the last");
+        CheckInt(ChessPuzzleData._StepDay(dayIds, 2, 1), 4, "step day: from a day without one");
+    }
+
+    // ---- The real files, spread across frames ----
+
+    // 0: the slot's puzzles, 1: the daily file's lines (every line, the days' earlier ones too), 2: done.
+    int realPhase = 2;
+    int realIndex;
+    int realConverted;
+    int realRefused;
+    string realRefusedIds = "";
+    string[] slotIds;
+    string[] slotFens;
+    string[] slotMoves;
+    string[] dailyLines;
+    bool colorsMatch = true;
+    System.Diagnostics.Stopwatch frameWatch;
+
+    void StartRealFiles() {
+        if (slotFile == null || dailyFile == null) {
+            Check(false, "real files: assigned", "slotFile or dailyFile missing (Tools > Chess Board > Create Puzzle Test)");
+            LogSummary();
+            return;
+        }
+        string[] themes;
+        int[] ratings;
+        int skipped;
+        int count = ChessPuzzleData._ParseData(slotFile.text, out slotIds, out slotFens, out slotMoves, out ratings,
+            out themes, out skipped);
+        CheckInt(count, ChessPuzzleData._Lines(slotFile.text).Length - 1, "real slot: every line a puzzle");
+        CheckInt(skipped, 0, "real slot: nothing skipped");
+
+        string[] dailyIds, dailyFens, dailyMoves, dailyThemes;
+        int[] dailyRatings;
+        count = ChessPuzzleData._ParseDaily(dailyFile.text, 2024, out dailyIds, out dailyFens, out dailyMoves,
+            out dailyRatings, out dailyThemes, out skipped);
+        dailyLines = ChessPuzzleData._Lines(dailyFile.text);
+        CheckInt(skipped, 0, "real daily 2024: nothing skipped");
+        CheckInt(count, 296, "real daily 2024: 296 days with a puzzle (298 lines, two days twice)");
+        CheckString(dailyIds[ChessPuzzleData._DayIndex(2024, 6, 26)], "kPTmc", "real daily 2024: June 26th's last line");
+        CheckString(dailyIds[ChessPuzzleData._DayIndex(2024, 12, 12)], "FWC24",
+            "real daily 2024: December 12th's last line");
+
+        frameWatch = new System.Diagnostics.Stopwatch();
+        realPhase = 0;
+        realIndex = 0;
+    }
+
+    void Update() {
+        if (realPhase >= 2) return;
+        frameWatch.Reset();
+        frameWatch.Start();
+        while (realPhase < 2 && frameWatch.Elapsed.TotalMilliseconds < msPerFrame) {
+            if (realPhase == 0) {
+                if (realIndex >= slotIds.Length) {
+                    FinishRealFile("real slot");
+                    realPhase = 1;
+                    realIndex = 1;
+                    continue;
+                }
+                ConvertReal(slotIds[realIndex], slotFens[realIndex], slotMoves[realIndex]);
+            } else {
+                if (realIndex >= dailyLines.Length) {
+                    FinishRealFile("real daily 2024");
+                    realPhase = 2;
+                    LogSummary();
+                    break;
+                }
+                string[] parts = dailyLines[realIndex].Split(new char[] { ';' });
+                if (parts.Length == 6) ConvertReal(parts[1], parts[2], parts[3]);
+                else ConvertReal(parts[0], "", "");
+            }
+            realIndex++;
+        }
+    }
+
+    void ConvertReal(string id, string fen, string moves) {
+        int[] solution;
+        int color;
+        if (ChessPuzzleData._ConvertMoves(fen, moves, out solution, out color)) {
+            realConverted++;
+            if (color != ChessPuzzleData._PuzzleColor(fen) || solution.Length != moves.Split(new char[] { ' ' }).Length) {
+                colorsMatch = false;
+            }
+        } else {
+            realRefused++;
+            if (realRefused <= 10) {
+                realRefusedIds += " " + id;
+                Debug.Log("[PuzzleTest] refused " + id + ";" + fen + ";" + moves);
+            }
+        }
+    }
+
+    void FinishRealFile(string name) {
+        Check(realRefused == 0, name + ": every puzzle converts (" + realConverted + ")",
+            realRefused + " refused:" + realRefusedIds);
+        Check(colorsMatch, name + ": every solution as long as its moves, for the puzzle's colour", "one differs");
+        realConverted = 0;
+        realRefused = 0;
+        realRefusedIds = "";
+        colorsMatch = true;
+    }
+}
