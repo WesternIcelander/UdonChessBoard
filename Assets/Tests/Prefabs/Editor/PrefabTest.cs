@@ -36,8 +36,8 @@ using VRC.Udon;
 // 14.10: the Chess Language with the package's packs, the I18n sanity check's rule wiring a table's, a wall's, a
 // menu's and a 2D view's I18n fields to it beside them and grouped beside a world's own main I18n, ambiguous beside it
 // at the root, a pack added to it an override; and the open scene's Chess Language an instance, every field on it.
-// 16.4: the Chess Puzzles with its URLs built from the default base, the arbiter prefab's Puzzle Source empty, and the
-// open scene's Chess Puzzles an instance with no URL overrides, every arbiter on it.
+// 16.4: the Chess Puzzles with its URLs built from the default base; 16.4a: nested in the Chess Arbiter, its Puzzle
+// Source, and the open scene's one Chess Puzzles its arbiter's, with no URL overrides.
 // Every prefab: nothing it uses is under Assets/Tests/.
 // Logs "[PrefabTest] PASS: <check>" or "[PrefabTest] FAIL: <check>: <details>" per check, then a summary line.
 public static class PrefabTest {
@@ -231,6 +231,19 @@ public static class PrefabTest {
             "Event \"" + arbiter.pgnEvent + "\", Site \"" + arbiter.pgnSite + "\"");
         CheckIntValue(arbiter.archives != null ? arbiter.archives.Length : -1, 0,
             "the arbiter's Archives are left to set (13.10)");
+        // 16.4a: a nested Chess Puzzles instance as its child, its Puzzle Source.
+        ChessPuzzleSource ownPuzzles = arbiter.puzzleSource;
+        Check(ownPuzzles != null && ownPuzzles.transform.parent == placed.transform
+                && PrefabUtility.IsAnyPrefabInstanceRoot(ownPuzzles.gameObject)
+                && PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(ownPuzzles.gameObject) == PuzzlesPrefabPath,
+            "the arbiter's Puzzle Source is its own nested Chess Puzzles (16.4a)",
+            ownPuzzles == null ? "empty" : "on " + ownPuzzles.gameObject.name);
+        CheckIntValue(placed.GetComponentsInChildren<ChessPuzzleSource>(true).Length, 1,
+            "the arbiter holds one Chess Puzzles");
+        ChessPuzzleSource prefabOwn = arbiterPrefab.GetComponent<ChessArbiter>().puzzleSource;
+        Check(prefabOwn != null && prefabOwn.transform.parent == arbiterPrefab.transform
+                && !new SerializedObject(arbiter).FindProperty("puzzleSource").prefabOverride,
+            "the arbiter prefab's Puzzle Source is its child, not an override", "it isn't");
 
         Check(!ChessArbiterBuildCheck.Blocking(VRCSDKRequestedBuildType.Scene).Contains(arbiter),
             "the build check passes on the arbiter", "it blocks");
@@ -1847,10 +1860,8 @@ public static class PrefabTest {
     // ---- 16.4: Chess Puzzles ----
 
     // The Chess Puzzles with its ChessPuzzleSource at the default base URL and every URL built from it (40,000 slots,
-    // the daily years), copied to its Udon data, placed logging nothing; the arbiter prefab's Puzzle Source empty.
+    // the daily years), copied to its Udon data, placed logging nothing. (The arbiter holding it: CheckArbiter, 16.4a.)
     static void CheckPuzzles(GameObject puzzlesPrefab, GameObject arbiterPrefab, Scene scene) {
-        Check(arbiterPrefab.GetComponent<ChessArbiter>().puzzleSource == null,
-            "the arbiter prefab's Puzzle Source is empty (the wiring fills it)", "set");
         ChessPuzzleSource prefabSource = puzzlesPrefab.GetComponent<ChessPuzzleSource>();
         Check(prefabSource != null, "the Chess Puzzles has a ChessPuzzleSource", "none");
         if (prefabSource == null) return;
@@ -1889,8 +1900,8 @@ public static class PrefabTest {
         Object.DestroyImmediate(placed);
     }
 
-    // The open scene's one Chess Puzzles (the test scene's, 16.4) is an instance of the prefab with no URL overrides,
-    // and every arbiter's Puzzle Source is it.
+    // The open scene's one Chess Puzzles is the arbiter's own nested instance (16.4a) with no URL overrides, and every
+    // arbiter's Puzzle Source is it.
     static void CheckScenePuzzles(GameObject puzzlesPrefab) {
         ChessPuzzleSource[] sources = Object.FindObjectsOfType<ChessPuzzleSource>(true);
         CheckIntValue(sources.Length, 1, "the open scene has one Chess Puzzles");
@@ -1899,6 +1910,8 @@ public static class PrefabTest {
         Check(PrefabUtility.IsAnyPrefabInstanceRoot(source.gameObject)
             && PrefabUtility.GetCorrespondingObjectFromOriginalSource(source.gameObject) == puzzlesPrefab,
             "the scene's " + source.gameObject.name + " is a Chess Puzzles instance", "it isn't");
+        Check(source.GetComponentInParent<ChessArbiter>(true) != null, "the scene's Chess Puzzles is in its arbiter (16.4a)",
+            "under " + (source.transform.parent != null ? source.transform.parent.name : "the root"));
         SerializedObject fields = new SerializedObject(source);
         Check(!fields.FindProperty("slotUrls").prefabOverride && !fields.FindProperty("baseUrl").prefabOverride,
             "the scene's Chess Puzzles keeps the prefab's URLs (no overrides)", "overridden");

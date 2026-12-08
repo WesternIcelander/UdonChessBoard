@@ -31,7 +31,7 @@ An arbiter is the official who enforces the rules at a chess event, which matche
 
 ## The arbiter's puzzle source (step 16.4)
 
-- **`puzzleSource`** (`ChessPuzzleSource`, under **Puzzles** in the Inspector): the scene's Chess Puzzles ([puzzles](puzzles.md), [prefabs](prefabs.md#chess-puzzles)), where the boards' UIs ask for puzzles. Empty in the prefab; the wiring fills it with the scene's only Chess Puzzles. Empty means no puzzle mode: the mode popup greys Puzzle out (step 16.11).
+- **`puzzleSource`** (`ChessPuzzleSource`, under **Puzzles** in the Inspector): the scene's Chess Puzzles ([puzzles](puzzles.md), [prefabs](prefabs.md#chess-puzzles)), where the boards' UIs ask for puzzles. In the prefab, the arbiter's own nested Chess Puzzles (step 16.4a); when empty, the wiring fills it with the scene's only Chess Puzzles. Empty means no puzzle mode: the mode popup greys Puzzle out (step 16.11).
 
 ## The PGN tags and the Inspector order (step 13.11)
 
