@@ -14382,6 +14382,7 @@ MonoBehaviour:
   - {fileID: 5326004015866480076}
   squareSize: 0.05
   inputStyle: 0
+  vrReach: 0.05
   pieceBehaviours:
   - {fileID: 8768998480007422318}
   - {fileID: 5976558722002254726}
@@ -14504,6 +14505,8 @@ MonoBehaviour:
   - {fileID: 1656178096159628506}
   - {fileID: 5602338484152202783}
   - {fileID: 8017066088435139006}
+  shownMoveLine: {fileID: 0}
+  turnWithBoard: []
   targetHighlights:
   - {fileID: 274002492100486169}
   - {fileID: 4431122804961280624}
