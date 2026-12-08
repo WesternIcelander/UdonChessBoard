@@ -30,7 +30,6 @@ namespace SiggiChessBoard {
         string textJoin = "";
         string textLeave = "";
         string textMode = "";
-        string textModePuzzle = "";
         string textClockCaption = "";
         string textStart = "";
         string textContinue = "";
@@ -68,6 +67,37 @@ namespace SiggiChessBoard {
         string textImportErrorAmbiguousMove = "";
         string textImportErrorFen = "";
         string textImportErrorTooLong = "";
+        // Puzzle mode's (step 16.12).
+        string textPuzzleTitle = "";
+        string textPuzzleCredit = "";
+        string textPuzzleRatingLabel = "";
+        string textPuzzleReset = "";
+        string textPuzzleResetSure = "";
+        string textPuzzleModeRated = "";
+        string textPuzzleModeDaily = "";
+        string textPuzzleCalendar = "";
+        string textPuzzleHint = "";
+        string textPuzzleShowMove = "";
+        string textPuzzleNextStart = "";
+        string textPuzzleNextSkip = "";
+        string textPuzzleNextNext = "";
+        string textPuzzleStatusLobby = "";
+        string textPuzzleStatusProfileLoading = "";
+        string textPuzzleStatusLoading = "";
+        string textPuzzleStatusFindWhite = "";
+        string textPuzzleStatusFindBlack = "";
+        string textPuzzleStatusWrong = "";
+        string textPuzzleStatusId = "";
+        string textPuzzleStatusIdDaily = "";
+        string textPuzzleStatusSolved = "";
+        string textPuzzleStatusFailed = "";
+        string textPuzzleStatusResultRated = "";
+        string textPuzzleStatusResultUnrated = "";
+        string textPuzzleStatusUnrated = "";
+        string textPuzzleErrorDownload = "";
+        string textPuzzleErrorNoDay = "";
+        string textPuzzleErrorNoPuzzle = "";
+        string textPuzzleErrorNoDailyPuzzle = "";
         // The board's buttons (docs/player-input.md, Buttons), by what they do. The prefab's panels at each end of the
         // table act for their own colour (_ButtonColor). Several of them merge what the board has as separate actions:
         // Join/Start, Draw (claim, accept or offer), Takeback (continue, accept or request) and Back (decline a
@@ -105,7 +135,20 @@ namespace SiggiChessBoard {
         public const int ButtonModeStandard = 29;
         public const int ButtonModeChess960 = 30;
         public const int ButtonModePuzzle = 31;
-        public const int ButtonCount = 32;
+        // The Puzzle Controls' buttons (step 16.12, docs/puzzles.md): the starting rating's steps, Reset (asking
+        // "Sure?"), Rated / Daily, Calendar, Hint, Show Next Move and Next (Start, Skip Puzzle, Next Puzzle). A panel
+        // at each end; only the puzzle table's player sees them, at their end.
+        public const int ButtonPuzzleRatingMinus100 = 32;
+        public const int ButtonPuzzleRatingMinus10 = 33;
+        public const int ButtonPuzzleRatingPlus10 = 34;
+        public const int ButtonPuzzleRatingPlus100 = 35;
+        public const int ButtonPuzzleReset = 36;
+        public const int ButtonPuzzleMode = 37;
+        public const int ButtonPuzzleCalendar = 38;
+        public const int ButtonPuzzleHint = 39;
+        public const int ButtonPuzzleShowMove = 40;
+        public const int ButtonPuzzleNext = 41;
+        public const int ButtonCount = 42;
         // The button objects in the world, with the Button* action of each and its label at the same index. A button's
         // UI Button calls the UI's _Press... event for its action.
         public GameObject[] buttons = new GameObject[0];
@@ -122,6 +165,65 @@ namespace SiggiChessBoard {
         // mode (the mode setup hidden, the mode forced).
         public GameObject[] modeOptionsPanels = new GameObject[0];
         [NonSerialized] public bool modeOptionsOpen;
+        // Puzzle mode (step 16.12, docs/puzzles.md, Who sees what): the Puzzle Controls and the No Controls Status Bar
+        // at each end, shown at the puzzle table's player's end (_PuzzleEnd) to everyone, while the Pre Game panel's
+        // Start, the In Game and Replay panels and the status display's players and clocks are hidden. The Puzzle
+        // Controls' buttons are among the buttons above (only the player's client shows them); their texts: the
+        // rating (the profile's on the player's client, the board's puzzlePlayerRating elsewhere), its caption, the
+        // title and the credit; the status bars' text (_PuzzleStatusText).
+        public GameObject[] whitePuzzlePanels = new GameObject[0];
+        public GameObject[] blackPuzzlePanels = new GameObject[0];
+        public GameObject[] whitePuzzleStatusPanels = new GameObject[0];
+        public GameObject[] blackPuzzleStatusPanels = new GameObject[0];
+        public TextMeshProUGUI[] puzzleRatingLabels = new TextMeshProUGUI[0];
+        public TextMeshProUGUI[] puzzleRatingCaptionLabels = new TextMeshProUGUI[0];
+        public TextMeshProUGUI[] puzzleTitleLabels = new TextMeshProUGUI[0];
+        public TextMeshProUGUI[] puzzleCreditLabels = new TextMeshProUGUI[0];
+        public TextMeshProUGUI[] puzzleStatusLabels = new TextMeshProUGUI[0];
+        // The player's puzzle profile (ChessPuzzleProfile, under this key prefix; tests use their own), read and
+        // written only once their PlayerData has been restored (OnPlayerRestored; until then the Puzzle Controls'
+        // buttons are greyed out), and the starting rating chosen with the ± buttons before the rating is set.
+        [NonSerialized] public string puzzleProfilePrefix = ChessPuzzleProfile.KeyPrefix;
+        [NonSerialized] public bool puzzleProfileReady;
+        [NonSerialized] public int puzzleStartRating = (int)ChessGlicko.StartRating;
+        // The flow on the player's client (_RequestNextPuzzle): the request waiting for the puzzle source's answer
+        // (PuzzleRequest*; the source's answer events below), what a daily year's answer is for, the daily date
+        // being played (yyyy-mm-dd, "" for none yet), the last daily year's days (ChessPuzzleSource.yearIds) and the
+        // manifest's daily years (puzzleDailyFirst > puzzleDailyLast while unknown). With puzzleRequestsHeld (tests),
+        // a request is only recorded (puzzleRequestYear, puzzleRequestDay: the day's index in the year) and the test
+        // answers it through _TakePuzzle, _TakePuzzleYear and _TakePuzzleFailure.
+        public const int PuzzleRequestNone = 0;
+        public const int PuzzleRequestRated = 1;
+        public const int PuzzleRequestDaily = 2;
+        public const int PuzzleRequestYear = 3;
+        [NonSerialized] public int puzzleRequest = PuzzleRequestNone;
+        [NonSerialized] public bool puzzleRequestsHeld;
+        [NonSerialized] public int puzzleRequestRating;
+        [NonSerialized] public int puzzleRequestYear;
+        [NonSerialized] public int puzzleRequestDay;
+        [NonSerialized] public string puzzleDailyDate = "";
+        [NonSerialized] public int puzzleDailyYear;
+        [NonSerialized] public string[] puzzleDailyYearIds;
+        [NonSerialized] public int puzzleDailyFirst = 1;
+        [NonSerialized] public int puzzleDailyLast;
+        // A daily year asked for: the day to take from it is the nearest with a puzzle from its end in this direction
+        // (-1 from its last day, 1 from its first), or, stepping, from puzzleDailyDate.
+        int puzzleYearDirection;
+        bool puzzleYearStepping;
+        // Why the last request failed (ChessPuzzleSource.Fail*, 0 for none), with its error and the date asked for;
+        // shown on the status bar until the next request.
+        [NonSerialized] public int puzzleFailReason;
+        string puzzleFailError = "";
+        string puzzleFailDate = "";
+        // The puzzle whose result was last seen on the player's client (applied to the profile once).
+        [NonSerialized] public string puzzleResultSeen = "";
+        // Whether this UI runs the local player's puzzle table: Puzzle chosen in its mode popup or one of the Puzzle
+        // Controls' buttons pressed, until the local player is no longer the puzzle table's player. Only then does it
+        // send the rating to the board and apply results to the profile, so a table run by a world's own script
+        // (the board's methods called directly) is left to that script.
+        [NonSerialized] public bool puzzleFlow;
+        // Whether the player has the calendar open (step 16.13 shows it).
+        [NonSerialized] public bool puzzleCalendarOpen;
         // Mode Setup's clock part beside its buttons: what's hidden while only the mode can be chosen, the caption, and
         // the time control chosen.
         public GameObject[] clockSetupParts = new GameObject[0];
@@ -333,6 +435,7 @@ namespace SiggiChessBoard {
             soundChange = ChessBoard.ChangeNone;
             soundChanges = 0;
             if (!Utilities.IsValid(board)) return;
+            _UpdatePuzzle();
             _UpdatePgnBox();
             _UpdateButtons();
             _UpdateStatus();
@@ -369,7 +472,6 @@ namespace SiggiChessBoard {
             textJoin = ChessUtil.Text(i18n, "button_join");
             textLeave = ChessUtil.Text(i18n, "button_leave");
             textMode = ChessUtil.Text(i18n, "button_mode");
-            textModePuzzle = ChessUtil.Text(i18n, "mode_puzzle");
             textClockCaption = ChessUtil.Text(i18n, "clock_caption");
             textStart = ChessUtil.Text(i18n, "button_start");
             textContinue = ChessUtil.Text(i18n, "button_continue");
@@ -407,6 +509,36 @@ namespace SiggiChessBoard {
             textImportErrorAmbiguousMove = ChessUtil.Text(i18n, "import_error_ambiguous_move");
             textImportErrorFen = ChessUtil.Text(i18n, "import_error_fen");
             textImportErrorTooLong = ChessUtil.Text(i18n, "import_error_too_long");
+            textPuzzleTitle = ChessUtil.Text(i18n, "puzzle_title");
+            textPuzzleCredit = ChessUtil.Text(i18n, "puzzle_credit");
+            textPuzzleRatingLabel = ChessUtil.Text(i18n, "puzzle_rating_label");
+            textPuzzleReset = ChessUtil.Text(i18n, "puzzle_reset_rating");
+            textPuzzleResetSure = ChessUtil.Text(i18n, "puzzle_reset_sure");
+            textPuzzleModeRated = ChessUtil.Text(i18n, "puzzle_mode_rated");
+            textPuzzleModeDaily = ChessUtil.Text(i18n, "puzzle_mode_daily");
+            textPuzzleCalendar = ChessUtil.Text(i18n, "puzzle_calendar");
+            textPuzzleHint = ChessUtil.Text(i18n, "puzzle_hint");
+            textPuzzleShowMove = ChessUtil.Text(i18n, "puzzle_show_move");
+            textPuzzleNextStart = ChessUtil.Text(i18n, "puzzle_next_start");
+            textPuzzleNextSkip = ChessUtil.Text(i18n, "puzzle_next_skip");
+            textPuzzleNextNext = ChessUtil.Text(i18n, "puzzle_next_next");
+            textPuzzleStatusLobby = ChessUtil.Text(i18n, "puzzle_status_lobby");
+            textPuzzleStatusProfileLoading = ChessUtil.Text(i18n, "puzzle_status_profile_loading");
+            textPuzzleStatusLoading = ChessUtil.Text(i18n, "puzzle_status_loading");
+            textPuzzleStatusFindWhite = ChessUtil.Text(i18n, "puzzle_status_find_white");
+            textPuzzleStatusFindBlack = ChessUtil.Text(i18n, "puzzle_status_find_black");
+            textPuzzleStatusWrong = ChessUtil.Text(i18n, "puzzle_status_wrong");
+            textPuzzleStatusId = ChessUtil.Text(i18n, "puzzle_status_id");
+            textPuzzleStatusIdDaily = ChessUtil.Text(i18n, "puzzle_status_id_daily");
+            textPuzzleStatusSolved = ChessUtil.Text(i18n, "puzzle_status_solved");
+            textPuzzleStatusFailed = ChessUtil.Text(i18n, "puzzle_status_failed");
+            textPuzzleStatusResultRated = ChessUtil.Text(i18n, "puzzle_status_result_rated");
+            textPuzzleStatusResultUnrated = ChessUtil.Text(i18n, "puzzle_status_result_unrated");
+            textPuzzleStatusUnrated = ChessUtil.Text(i18n, "puzzle_status_unrated");
+            textPuzzleErrorDownload = ChessUtil.Text(i18n, "puzzle_status_error_download");
+            textPuzzleErrorNoDay = ChessUtil.Text(i18n, "puzzle_status_error_no_day");
+            textPuzzleErrorNoPuzzle = ChessUtil.Text(i18n, "puzzle_status_error_no_puzzle");
+            textPuzzleErrorNoDailyPuzzle = ChessUtil.Text(i18n, "puzzle_status_error_no_daily_puzzle");
         }
 
         // The texts that change only with the language: the PGN box's hints and its buttons' labels.
@@ -418,6 +550,9 @@ namespace SiggiChessBoard {
             ChessUtil._SetText(pgnCloseText, textPgnClose);
             ChessUtil._SetText(resetWarningTitle, textResetWarningTitle);
             SetLabels(clockCaptionLabels, textClockCaption);
+            SetLabels(puzzleTitleLabels, textPuzzleTitle);
+            SetLabels(puzzleCreditLabels, textPuzzleCredit);
+            SetLabels(puzzleRatingCaptionLabels, textPuzzleRatingLabel);
         }
 
         // ---- Game texts ----
@@ -459,7 +594,9 @@ namespace SiggiChessBoard {
         public const int TextReplayPanelCustom = 31;
         public const int TextReplayPanelStart = 32;
         public const int TextReplayPanelMove = 33;
-        public const int TextEndings = 34;
+        public const int TextModePuzzle = 34;
+        public const int TextStatusLobbyPuzzle = 35;
+        public const int TextEndings = 36;
         public const int GameTextCount = TextEndings + ChessGame.EndingCount * 3;
 
         // The language pack's keys of the game texts before TextEndings, by index.
@@ -471,7 +608,7 @@ namespace SiggiChessBoard {
                 "status_time_up", "status_to_move", "status_to_move_in_check", "status_playing_on", "status_draw_offer",
                 "status_takeback_to_here", "status_takeback", "status_ending", "status_unfinished_game",
                 "status_draw_time_forfeit", "replay_custom", "replay_start", "replay_move", "replay_panel_custom",
-                "replay_panel_start", "replay_panel_move",
+                "replay_panel_start", "replay_panel_move", "mode_puzzle", "status_lobby_puzzle",
             };
         }
 
@@ -500,6 +637,7 @@ namespace SiggiChessBoard {
         }
 
         public static string _ModeText(string[] texts, int mode) {
+            if (mode == ChessGame.ModePuzzle) return texts[TextModePuzzle];
             return texts[mode == ChessGame.ModeChess960 ? TextModeChess960 : TextModeStandard];
         }
 
@@ -745,6 +883,47 @@ namespace SiggiChessBoard {
             _PressButton(ButtonModePuzzle);
         }
 
+        // The Puzzle Controls' (step 16.12).
+        public void _PressPuzzleRatingMinus100() {
+            _PressButton(ButtonPuzzleRatingMinus100);
+        }
+
+        public void _PressPuzzleRatingMinus10() {
+            _PressButton(ButtonPuzzleRatingMinus10);
+        }
+
+        public void _PressPuzzleRatingPlus10() {
+            _PressButton(ButtonPuzzleRatingPlus10);
+        }
+
+        public void _PressPuzzleRatingPlus100() {
+            _PressButton(ButtonPuzzleRatingPlus100);
+        }
+
+        public void _PressPuzzleReset() {
+            _PressButton(ButtonPuzzleReset);
+        }
+
+        public void _PressPuzzleMode() {
+            _PressButton(ButtonPuzzleMode);
+        }
+
+        public void _PressPuzzleCalendar() {
+            _PressButton(ButtonPuzzleCalendar);
+        }
+
+        public void _PressPuzzleHint() {
+            _PressButton(ButtonPuzzleHint);
+        }
+
+        public void _PressPuzzleShowMove() {
+            _PressButton(ButtonPuzzleShowMove);
+        }
+
+        public void _PressPuzzleNext() {
+            _PressButton(ButtonPuzzleNext);
+        }
+
         // The PGN box's own buttons (step 11.2b).
         public void _PressImport() {
             PlaySound(clickSound);
@@ -801,7 +980,25 @@ namespace SiggiChessBoard {
 
         // Whether action's first press only asks "Sure?".
         static bool NeedsConfirm(int action) {
-            return action == ButtonReset || action == ButtonResignWhite || action == ButtonResignBlack;
+            return action == ButtonReset || action == ButtonResignWhite || action == ButtonResignBlack
+                || action == ButtonPuzzleReset;
+        }
+
+        static bool IsPuzzleRatingStep(int action) {
+            return action >= ButtonPuzzleRatingMinus100 && action <= ButtonPuzzleRatingPlus100;
+        }
+
+        // The step of a starting-rating button.
+        static int PuzzleRatingStep(int action) {
+            if (action == ButtonPuzzleRatingMinus100) return -100;
+            if (action == ButtonPuzzleRatingMinus10) return -10;
+            if (action == ButtonPuzzleRatingPlus10) return 10;
+            return 100;
+        }
+
+        // Whether action is one of the Puzzle Controls'.
+        static bool IsPuzzleButton(int action) {
+            return action >= ButtonPuzzleRatingMinus100 && action <= ButtonPuzzleNext;
         }
 
         // Whether a press of action is holding (armedUntil): for Resign and Reset that the next press acts, for Draw
@@ -843,6 +1040,7 @@ namespace SiggiChessBoard {
                 if (_ButtonApplies(action)) {
                     modeOptionsOpen = false;
                     result = board.SetMode(ChoiceMode(action));
+                    if (result == ChessBoard.InputAccepted && action == ButtonModePuzzle) puzzleFlow = true;
                 }
             } else if (action == ButtonClockMore || action == ButtonClockLess) {
                 int nextBase = NextBase(action == ButtonClockMore);
@@ -872,6 +1070,8 @@ namespace SiggiChessBoard {
                 else if (board.CanLeaveReplay()) result = board.LeaveReplay();
                 else if (board.lifecycle == ChessBoard.LifecycleLoaded && board.CanJoin(color)) result = board.Join(color);
                 else if (board.lifecycle == ChessBoard.LifecycleLoaded) result = board.LeaveSeat(color);
+            } else if (IsPuzzleButton(action)) {
+                result = PressPuzzleButton(action);
             } else if (action == ButtonImHere) {
                 if (_ButtonApplies(action)) result = board.ConfirmPresence();
             } else if (action == ButtonLoadHere) {
@@ -895,8 +1095,36 @@ namespace SiggiChessBoard {
                 }
             }
             // A refusal tells nobody, so the buttons are brought up to date here too.
+            _UpdatePuzzle();
             _UpdateButtons();
+            if (IsPuzzleButton(action)) _UpdateStatus();
             return result;
+        }
+
+        // A Puzzle Controls button pressed on the player's client (refused where it doesn't apply or is greyed out):
+        // a step of the starting rating, Reset (the second press: every profile key cleared), Rated / Daily (the
+        // board's puzzleDaily), Calendar (opens and closes it, step 16.13), Hint, Show Next Move, and Next
+        // (PressPuzzleNext).
+        int PressPuzzleButton(int action) {
+            if (!_ButtonApplies(action) || !_ButtonEnabled(action)) return ChessBoard.InputRejected;
+            puzzleFlow = true;
+            if (IsPuzzleRatingStep(action)) {
+                puzzleStartRating += PuzzleRatingStep(action);
+                return ChessBoard.InputAccepted;
+            }
+            if (action == ButtonPuzzleReset) {
+                ChessPuzzleProfile._Reset(puzzleProfilePrefix);
+                puzzleStartRating = (int)ChessGlicko.StartRating;
+                return ChessBoard.InputAccepted;
+            }
+            if (action == ButtonPuzzleMode) return board.SetPuzzleDaily(!board.puzzleDaily);
+            if (action == ButtonPuzzleCalendar) {
+                puzzleCalendarOpen = !puzzleCalendarOpen;
+                return ChessBoard.InputAccepted;
+            }
+            if (action == ButtonPuzzleHint) return board.PuzzleHint();
+            if (action == ButtonPuzzleShowMove) return board.PuzzleShowMove();
+            return PressPuzzleNext();
         }
 
         // The Draw button: claims when a claim is there; otherwise accepts the other side's offer, or offers; and says
@@ -954,9 +1182,14 @@ namespace SiggiChessBoard {
             int lifecycle = board.lifecycle;
             if (action == ButtonJoinStartWhite || action == ButtonJoinStartBlack) {
                 if (lifecycle == ChessBoard.LifecycleLoaded) return false;
+                // With Puzzle chosen, the Puzzle Controls' Next starts instead (16.12).
+                if (lifecycle == ChessBoard.LifecycleLobby && board.mode == ChessGame.ModePuzzle) {
+                    return board.CanJoin(color);
+                }
                 return board.CanJoin(color)
                     || (lifecycle == ChessBoard.LifecycleLobby && board.IsPlayer(ChessUtil._LocalName("")));
             }
+            if (IsPuzzleButton(action)) return PuzzleButtonApplies(action);
             if (action == ButtonLeaveWhite || action == ButtonLeaveBlack) {
                 return lifecycle == ChessBoard.LifecycleLobby && board.CanLeaveSeat(color);
             }
@@ -964,7 +1197,7 @@ namespace SiggiChessBoard {
             if (IsModeChoice(action)) return _ModeOptionsShown();
             if (action == ButtonClockMore || action == ButtonClockLess || action == ButtonIncrementMore
                 || action == ButtonIncrementLess) {
-                return board.CanSetClock();
+                return _ClockSetupShown();
             }
             if (action == ButtonReset) return board.CanReset();
             if (action == ButtonLoadHere) {
@@ -995,6 +1228,45 @@ namespace SiggiChessBoard {
             return false;
         }
 
+        // The Puzzle Controls' buttons show only on the puzzle table's player's client: the starting rating's steps
+        // in rated mode before the rating is set, Reset once it is (both once the profile can be read), Rated / Daily,
+        // Calendar and Next always, Hint and Show Next Move in a session.
+        bool PuzzleButtonApplies(int action) {
+            if (!_IsPuzzlePlayer()) return false;
+            if (IsPuzzleRatingStep(action)) return puzzleProfileReady && !board.puzzleDaily && !PuzzleRatingSet();
+            if (action == ButtonPuzzleReset) return PuzzleRatingSet();
+            if (action == ButtonPuzzleHint || action == ButtonPuzzleShowMove) return board.IsPuzzleSession();
+            return true;
+        }
+
+        // Whether a shown Puzzle Controls button can be pressed: a rating step only within the starting ratings,
+        // Calendar only in daily mode, Hint and Show Next Move on the player's turn (Hint once per move), Next once
+        // the profile can be read, not while a puzzle is being fetched, and not at the calendar's end in daily mode.
+        bool PuzzleButtonEnabled(int action) {
+            if (IsPuzzleRatingStep(action)) {
+                int next = puzzleStartRating + PuzzleRatingStep(action);
+                return next >= ChessGlicko.MinStartRating && next <= ChessGlicko.MaxStartRating;
+            }
+            if (action == ButtonPuzzleCalendar) return board.puzzleDaily;
+            if (action == ButtonPuzzleHint) return board.CanPuzzleHint();
+            if (action == ButtonPuzzleShowMove) return board.CanPuzzleShowMove();
+            if (action == ButtonPuzzleNext) {
+                if (!puzzleProfileReady) return false;
+                if (board.lifecycle == ChessBoard.LifecycleLobby) return board.CanStartPuzzle();
+                return board.IsPuzzleSession() && puzzleRequest == PuzzleRequestNone && !_PuzzleAtCalendarEnd();
+            }
+            return true;
+        }
+
+        // Next's label: Start in the lobby (and in a session before its first puzzle), Skip Puzzle while one is under
+        // way, Next Puzzle once it's solved or while the next is awaited.
+        string PuzzleNextText() {
+            if (board.lifecycle == ChessBoard.LifecycleLobby || board.puzzleId.Length == 0) return textPuzzleNextStart;
+            int state = board.puzzleState;
+            return state == ChessBoard.PuzzleOpponent || state == ChessBoard.PuzzlePlaying
+                ? textPuzzleNextSkip : textPuzzleNextNext;
+        }
+
         // Whether the button for action, while shown, can be pressed: a step button only where it steps somewhere, a
         // clock button only where there's a step left, Join/Start's Start only with both seats filled, every other
         // button always (it's hidden otherwise).
@@ -1013,6 +1285,7 @@ namespace SiggiChessBoard {
             }
             // Greyed out with both seats taken (or a player in both) and with no puzzle source (CanChoosePuzzle).
             if (action == ButtonModePuzzle) return board.CanChoosePuzzle();
+            if (IsPuzzleButton(action)) return PuzzleButtonEnabled(action);
             return true;
         }
 
@@ -1027,9 +1300,9 @@ namespace SiggiChessBoard {
             if (action == ButtonLeaveWhite || action == ButtonLeaveBlack) return textLeave;
             if (action == ButtonMode) {
                 int mode = valid ? board.mode : ChessGame.ModeStandard;
-                return I18n.Format(textMode, new string[] { "mode", ModeName(texts, mode) });
+                return I18n.Format(textMode, new string[] { "mode", _ModeText(texts, mode) });
             }
-            if (IsModeChoice(action)) return ModeName(texts, ChoiceMode(action));
+            if (IsModeChoice(action)) return _ModeText(texts, ChoiceMode(action));
             if (action == ButtonClockMore) return "+";
             if (action == ButtonClockLess) return "-";
             if (action == ButtonIncrementMore) return "++";
@@ -1059,13 +1332,20 @@ namespace SiggiChessBoard {
             if (action == ButtonPgn) return pgnShown && !pgnPasting ? textHidePgn : textPgn;
             if (action == ButtonLoadPgn) return pgnShown && pgnPasting ? textHidePgn : textLoadPgn;
             if (action == ButtonImHere) return textImHere;
+            if (IsPuzzleRatingStep(action)) {
+                int step = PuzzleRatingStep(action);
+                return step > 0 ? "+" + step : step.ToString();
+            }
+            if (action == ButtonPuzzleReset) return IsArmed(action) ? textPuzzleResetSure : textPuzzleReset;
+            if (action == ButtonPuzzleMode) {
+                return I18n.Format(textMode, new string[] {
+                    "mode", valid && board.puzzleDaily ? textPuzzleModeDaily : textPuzzleModeRated });
+            }
+            if (action == ButtonPuzzleCalendar) return textPuzzleCalendar;
+            if (action == ButtonPuzzleHint) return textPuzzleHint;
+            if (action == ButtonPuzzleShowMove) return textPuzzleShowMove;
+            if (action == ButtonPuzzleNext) return valid ? PuzzleNextText() : textPuzzleNextStart;
             return "";
-        }
-
-        // A mode's name in the language now: Standard and Chess960 from the game texts, Puzzle the UI's own (puzzles
-        // aren't games, so the status lines of games never name it).
-        string ModeName(string[] texts, int mode) {
-            return mode == ChessGame.ModePuzzle ? textModePuzzle : _ModeText(texts, mode);
         }
 
         // A time control as players say it: "No clock", "5+3" (minutes plus seconds), or "45s+0" for a base that
@@ -1092,6 +1372,12 @@ namespace SiggiChessBoard {
             return Utilities.IsValid(board) && (board.CanSetMode() || board.CanSetClock());
         }
 
+        // Mode Setup's clock part and its buttons: while the clock can be chosen, but not with Puzzle chosen (a
+        // puzzle session has no clock).
+        public bool _ClockSetupShown() {
+            return Utilities.IsValid(board) && board.CanSetClock() && board.mode != ChessGame.ModePuzzle;
+        }
+
         // The mode popup: while the local player has opened it and can still choose the mode.
         public bool _ModeOptionsShown() {
             return modeOptionsOpen && Utilities.IsValid(board) && board.CanSetMode();
@@ -1109,15 +1395,394 @@ namespace SiggiChessBoard {
         }
 
         // In-game: a game in progress, or ended (Resign and Draw hidden; Replay and Export PGN are still needed),
-        // outside replay.
+        // outside replay. Not in a puzzle session, which has the Puzzle Controls instead.
         public bool _InGameShown() {
-            if (!Utilities.IsValid(board) || board.replayMode) return false;
+            if (!Utilities.IsValid(board) || board.replayMode || board.IsPuzzleSession()) return false;
             return board.lifecycle == ChessBoard.LifecycleInGame || board.lifecycle == ChessBoard.LifecycleEnded;
         }
 
-        // The Replay Controls: in replay.
+        // The Replay Controls: in replay (never in puzzle mode).
         public bool _ReplayShown() {
-            return Utilities.IsValid(board) && board.replayMode;
+            return Utilities.IsValid(board) && board.replayMode && !board.IsPuzzleSession();
+        }
+
+        // ---- Puzzle mode (step 16.12; docs/puzzles.md) ----
+
+        // The end of the table whose Puzzle Controls and status bar show, to everyone: the seat of the puzzle table's
+        // player (Puzzle chosen in the lobby, or a session, with a seat taken); ChessRules.NoColor otherwise.
+        public int _PuzzleEnd() {
+            if (!Utilities.IsValid(board) || board.mode != ChessGame.ModePuzzle) return ChessRules.NoColor;
+            int lifecycle = board.lifecycle;
+            if (lifecycle != ChessBoard.LifecycleLobby && lifecycle != ChessBoard.LifecycleInGame) {
+                return ChessRules.NoColor;
+            }
+            if (board.whitePlayer.Length != 0) return ChessRules.White;
+            return board.blackPlayer.Length != 0 ? ChessRules.Black : ChessRules.NoColor;
+        }
+
+        // Whether the local player is the puzzle table's player, whose client shows the Puzzle Controls' buttons,
+        // asks the puzzle source and keeps the rating.
+        public bool _IsPuzzlePlayer() {
+            return _PuzzleEnd() != ChessRules.NoColor && board.IsPlayer(ChessUtil._LocalName(""));
+        }
+
+        // The local player's PlayerData has been restored, so their puzzle profile can be read and written.
+        public override void OnPlayerRestored(VRCPlayerApi player) {
+            if (!Utilities.IsValid(player) || !player.isLocal) return;
+            puzzleProfileReady = true;
+            dirty = true;
+        }
+
+        // Whether the local player's puzzle rating has been set (Start pressed since the last reset).
+        bool PuzzleRatingSet() {
+            return puzzleProfileReady && ChessPuzzleProfile._IsSet(Networking.LocalPlayer, puzzleProfilePrefix);
+        }
+
+        // The rating the player's client shows: the profile's once set, else the starting rating being chosen.
+        int OwnPuzzleRating() {
+            if (!PuzzleRatingSet()) return puzzleStartRating;
+            return Mathf.RoundToInt(ChessPuzzleProfile._Rating(Networking.LocalPlayer, puzzleProfilePrefix));
+        }
+
+        // The Puzzle Controls' rating: the profile's on the player's client ("" until their PlayerData is restored),
+        // the board's puzzlePlayerRating (sent by the player's client) elsewhere ("" until it has been sent).
+        public string _PuzzleRatingText() {
+            if (_PuzzleEnd() == ChessRules.NoColor) return "";
+            if (_IsPuzzlePlayer()) return puzzleProfileReady ? OwnPuzzleRating().ToString() : "";
+            return board.puzzlePlayerRating > 0 ? board.puzzlePlayerRating.ToString() : "";
+        }
+
+        // The status bars' text (docs/puzzles.md, Who sees what): in the lobby, Press Start (or, on the player's
+        // client before their PlayerData is restored, that the rating is loading); in a session, why the last request
+        // failed (on the player's client), "loading" while the board waits for a puzzle, otherwise the colour to find
+        // the move for (and that the last move was wrong, or that the puzzle is unrated now), or once solved, solved
+        // or failed with the rating change or unrated; then the puzzle's id, with its date for a daily one. "" away
+        // from a puzzle table.
+        public string _PuzzleStatusText() {
+            if (_PuzzleEnd() == ChessRules.NoColor) return "";
+            bool player = _IsPuzzlePlayer();
+            if (!board.IsPuzzleSession()) {
+                return player && !puzzleProfileReady ? textPuzzleStatusProfileLoading : textPuzzleStatusLobby;
+            }
+            int state = board.puzzleState;
+            if (state == ChessBoard.PuzzleLoading) {
+                if (player && puzzleFailReason != 0 && puzzleRequest == PuzzleRequestNone) return PuzzleFailText();
+                return textPuzzleStatusLoading;
+            }
+            string text;
+            bool daily = board.puzzleDate.Length != 0;
+            if (state == ChessBoard.PuzzleSolved) {
+                string result = board.puzzleFailed ? textPuzzleStatusFailed : textPuzzleStatusSolved;
+                int recorded = board.puzzleResult;
+                if (!daily && (recorded == ChessBoard.PuzzleResultWin || recorded == ChessBoard.PuzzleResultLoss)) {
+                    int change = board.puzzleRatingChange;
+                    text = I18n.Format(textPuzzleStatusResultRated, new string[] {
+                        "result", result, "change", (change >= 0 ? "+" : "") + change });
+                } else {
+                    text = I18n.Format(textPuzzleStatusResultUnrated, new string[] { "result", result });
+                }
+            } else {
+                text = board.PuzzleColor() == ChessRules.Black ? textPuzzleStatusFindBlack : textPuzzleStatusFindWhite;
+                if (board.puzzleFailed) {
+                    text = ChessUtil._AddLine(text, textPuzzleStatusWrong);
+                } else if (!daily && board.puzzleResult == ChessBoard.PuzzleResultUnrated) {
+                    text = ChessUtil._AddLine(text, textPuzzleStatusUnrated);
+                }
+            }
+            string id = daily
+                ? I18n.Format(textPuzzleStatusIdDaily, new string[] { "date", board.puzzleDate, "id", board.puzzleId })
+                : I18n.Format(textPuzzleStatusId, new string[] { "id", board.puzzleId });
+            return ChessUtil._AddLine(text, id);
+        }
+
+        // Why the last request failed, for the status bars.
+        string PuzzleFailText() {
+            if (puzzleFailReason == ChessPuzzleSource.FailNoDay) {
+                return I18n.Format(textPuzzleErrorNoDay, new string[] { "date", puzzleFailDate });
+            }
+            if (puzzleFailReason == ChessPuzzleSource.FailNoPuzzle) {
+                if (puzzleFailDate.Length == 0) return textPuzzleErrorNoPuzzle;
+                return I18n.Format(textPuzzleErrorNoDailyPuzzle, new string[] { "date", puzzleFailDate });
+            }
+            return I18n.Format(textPuzzleErrorDownload, new string[] { "error", puzzleFailError });
+        }
+
+        // On the player's client, after every change and press: a result the board has recorded for the puzzle on
+        // it is applied to the profile once (a rated puzzle's win or loss through ChessGlicko, its rating and change
+        // sent to the board; an unrated one's id only remembered, so it isn't given again), and the rating shown is
+        // sent to the board for everyone else (SetPuzzlePlayerRating). A failure is forgotten away from a session.
+        public void _UpdatePuzzle() {
+            if (!Utilities.IsValid(board)) return;
+            if (!board.IsPuzzleSession()) puzzleFailReason = 0;
+            if (!_IsPuzzlePlayer() || !board.puzzleDaily) puzzleCalendarOpen = false;
+            if (!_IsPuzzlePlayer()) puzzleFlow = false;
+            if (!puzzleFlow || !puzzleProfileReady) return;
+            string id = board.puzzleId;
+            int result = board.puzzleResult;
+            if (board.IsPuzzleSession() && id.Length != 0 && id != puzzleResultSeen
+                && result != ChessBoard.PuzzleResultNone) {
+                puzzleResultSeen = id;
+                bool rated = board.puzzleDate.Length == 0;
+                if (rated && (result == ChessBoard.PuzzleResultWin || result == ChessBoard.PuzzleResultLoss)) {
+                    int before = OwnPuzzleRating();
+                    float rating;
+                    float deviation;
+                    float volatility;
+                    if (ChessPuzzleProfile._ApplyResult(puzzleProfilePrefix, id, board.puzzleRating, board.puzzleThemes,
+                            result == ChessBoard.PuzzleResultWin, out rating, out deviation, out volatility)) {
+                        int after = Mathf.RoundToInt(rating);
+                        board.SetPuzzlePlayerRating(after, after - before);
+                    }
+                } else if (rated) {
+                    ChessPuzzleProfile._Remember(puzzleProfilePrefix, id);
+                }
+            }
+            int shown = OwnPuzzleRating();
+            if (board.puzzlePlayerRating != shown) board.SetPuzzlePlayerRating(shown, board.puzzleRatingChange);
+        }
+
+        // The Puzzle Controls' Next: Start in the lobby (setting the rating first, in rated mode, if it isn't set),
+        // then Skip Puzzle or Next Puzzle: the puzzle on the board left as it is (PuzzleSkip) and the next one asked
+        // for (_RequestNextPuzzle).
+        int PressPuzzleNext() {
+            if (!_ButtonApplies(ButtonPuzzleNext) || !_ButtonEnabled(ButtonPuzzleNext)) return ChessBoard.InputRejected;
+            if (board.lifecycle == ChessBoard.LifecycleLobby) {
+                int started = board.StartPuzzle();
+                if (started != ChessBoard.InputAccepted) return started;
+            } else if (board.CanPuzzleSkip()) {
+                board.PuzzleSkip();
+            }
+            _RequestNextPuzzle();
+            return ChessBoard.InputAccepted;
+        }
+
+        // Sets the starting rating chosen (puzzleStartRating) if the rating isn't set yet.
+        void SetPuzzleStart() {
+            if (puzzleProfileReady && !PuzzleRatingSet()) {
+                ChessPuzzleProfile._SetStart(puzzleProfilePrefix, puzzleStartRating);
+            }
+        }
+
+        // Asks for the next puzzle for the session (on the player's client): a rated one near the player's rating
+        // avoiding their recent ones; in daily mode the daily date's (the last daily played, or the newest day with
+        // a puzzle), or, when the board shows that date's puzzle already, the nearest day with a puzzle in the
+        // calendar's direction (crossing into the next year's file at a year's end). Public for tests.
+        public void _RequestNextPuzzle() {
+            if (!Utilities.IsValid(board) || !board.IsPuzzleSession()) return;
+            puzzleFailReason = 0;
+            if (!board.puzzleDaily) {
+                SetPuzzleStart();
+                VRCPlayerApi local = Networking.LocalPlayer;
+                SendPuzzleRequest(PuzzleRequestRated, OwnPuzzleRating(), 0,
+                    ChessPuzzleProfile._Recent(local, puzzleProfilePrefix));
+                return;
+            }
+            if (puzzleDailyDate.Length == 0) {
+                puzzleDailyDate = ChessPuzzleProfile._LastDaily(Networking.LocalPlayer, puzzleProfilePrefix);
+            }
+            int year;
+            int month;
+            int day;
+            if (!ChessPuzzleData._ParseDate(puzzleDailyDate, out year, out month, out day)) {
+                // No day yet: the newest day with a puzzle, from the newest year's end.
+                puzzleDailyDate = "";
+                AskPuzzleYear(NewestDailyYear(), -1, false);
+                return;
+            }
+            if (board.puzzleDate != puzzleDailyDate) {
+                SendPuzzleRequest(PuzzleRequestDaily, year, ChessPuzzleData._DayIndex(year, month, day), "");
+                return;
+            }
+            int direction = PuzzleDirection();
+            if (puzzleDailyYear != year || puzzleDailyYearIds == null) {
+                AskPuzzleYear(year, direction, true);
+                return;
+            }
+            TakeDayFrom(year, ChessPuzzleData._DayIndex(year, month, day), direction);
+        }
+
+        // The calendar's Next direction (the profile's).
+        int PuzzleDirection() {
+            return ChessPuzzleProfile._Direction(Networking.LocalPlayer, puzzleProfilePrefix);
+        }
+
+        // The newest daily year: the manifest's once known, else this year (UTC).
+        int NewestDailyYear() {
+            return puzzleDailyFirst <= puzzleDailyLast ? puzzleDailyLast : DateTime.UtcNow.Year;
+        }
+
+        // Asks for year's days, to take the nearest day with a puzzle in direction from the daily date (stepping) or
+        // from the year's end.
+        void AskPuzzleYear(int year, int direction, bool stepping) {
+            puzzleYearDirection = direction;
+            puzzleYearStepping = stepping;
+            SendPuzzleRequest(PuzzleRequestYear, year, 0, "");
+        }
+
+        // From the known days of year (puzzleDailyYearIds), the nearest day with a puzzle in direction from the day
+        // of index (-1 or the year's length for its ends): asked for, or, with none left in the year, the next year
+        // in that direction within the manifest's daily years asked for from its end; with none there either, the
+        // request fails as no puzzle.
+        void TakeDayFrom(int year, int index, int direction) {
+            int found = ChessPuzzleData._StepDay(puzzleDailyYearIds, index, direction);
+            if (found >= 0) {
+                SendPuzzleRequest(PuzzleRequestDaily, year, found, "");
+                return;
+            }
+            int next = year + direction;
+            bool known = puzzleDailyFirst <= puzzleDailyLast;
+            if (known ? next >= puzzleDailyFirst && next <= puzzleDailyLast
+                : next >= ChessPuzzleSource.FirstDailyYear && next <= DateTime.UtcNow.Year) {
+                AskPuzzleYear(next, direction, false);
+                return;
+            }
+            puzzleFailReason = ChessPuzzleSource.FailNoPuzzle;
+            puzzleFailError = "";
+            puzzleFailDate = puzzleDailyDate;
+        }
+
+        // Whether Next can't move on in daily mode: the board shows the daily date's puzzle, and no later (earlier)
+        // day has one, in its year or in the manifest's next daily year that way. False while that isn't known yet.
+        public bool _PuzzleAtCalendarEnd() {
+            if (!Utilities.IsValid(board) || !board.puzzleDaily || puzzleDailyDate.Length == 0
+                || board.puzzleDate != puzzleDailyDate) {
+                return false;
+            }
+            int year;
+            int month;
+            int day;
+            if (!ChessPuzzleData._ParseDate(puzzleDailyDate, out year, out month, out day)) return false;
+            if (puzzleDailyYear != year || puzzleDailyYearIds == null) return false;
+            int direction = PuzzleDirection();
+            if (ChessPuzzleData._StepDay(puzzleDailyYearIds, ChessPuzzleData._DayIndex(year, month, day), direction)
+                >= 0) {
+                return false;
+            }
+            if (puzzleDailyFirst > puzzleDailyLast) return false;
+            int next = year + direction;
+            return next < puzzleDailyFirst || next > puzzleDailyLast;
+        }
+
+        // Sends a request to the arbiter's puzzle source (or, held for tests, only records it): a rated puzzle near
+        // a (rating) avoiding recent, the daily puzzle of year a's day of index b, or year a's days.
+        void SendPuzzleRequest(int kind, int a, int b, string recent) {
+            puzzleRequest = kind;
+            puzzleRequestRating = kind == PuzzleRequestRated ? a : 0;
+            puzzleRequestYear = kind == PuzzleRequestRated ? 0 : a;
+            puzzleRequestDay = kind == PuzzleRequestDaily ? b : 0;
+            if (kind == PuzzleRequestDaily) {
+                int month;
+                int day;
+                ChessPuzzleData._DateOfDayIndex(a, b, out month, out day);
+                puzzleFailDate = ChessPuzzleData._DateText(a, month, day);
+            } else {
+                puzzleFailDate = kind == PuzzleRequestYear ? a.ToString() : "";
+            }
+            if (puzzleRequestsHeld) return;
+            ChessPuzzleSource source = PuzzleSource();
+            if (!Utilities.IsValid(source)) {
+                _TakePuzzleFailure(ChessPuzzleSource.FailDownload, "");
+                return;
+            }
+            if (kind == PuzzleRequestRated) {
+                source.RequestRatedPuzzle(this, a, recent);
+            } else if (kind == PuzzleRequestDaily) {
+                int month;
+                int day;
+                ChessPuzzleData._DateOfDayIndex(a, b, out month, out day);
+                source.RequestDailyPuzzle(this, a, month, day);
+            } else {
+                source.RequestDailyYear(this, a);
+            }
+        }
+
+        ChessPuzzleSource PuzzleSource() {
+            if (!Utilities.IsValid(board) || !Utilities.IsValid(board.arbiter)) return null;
+            return board.arbiter.puzzleSource;
+        }
+
+        // The puzzle source's answers (ChessPuzzleSource.EventReady, EventYearReady, EventFailed), read from its
+        // fields and handed on.
+        public void _OnPuzzleReady() {
+            ChessPuzzleSource source = PuzzleSource();
+            if (!Utilities.IsValid(source)) return;
+            NoteManifest(source);
+            _TakePuzzle(source.puzzleId, source.puzzleFen, source.puzzleSolution, source.puzzleRating,
+                source.puzzleThemes, source.puzzleDate);
+        }
+
+        public void _OnPuzzleYearReady() {
+            ChessPuzzleSource source = PuzzleSource();
+            if (!Utilities.IsValid(source)) return;
+            NoteManifest(source);
+            _TakePuzzleYear(source.answerYear, source.yearIds);
+        }
+
+        public void _OnPuzzleFailed() {
+            ChessPuzzleSource source = PuzzleSource();
+            if (!Utilities.IsValid(source)) return;
+            NoteManifest(source);
+            _TakePuzzleFailure(source.failReason, source.failError);
+        }
+
+        // The manifest's daily years, once the source has it.
+        void NoteManifest(ChessPuzzleSource source) {
+            if (!source.manifestLoaded) return;
+            puzzleDailyFirst = source.dailyFirst;
+            puzzleDailyLast = source.dailyLast;
+        }
+
+        // A puzzle answered: loaded onto the board, if the session still waits for one of that kind (an answer of the
+        // other kind, after Rated / Daily was switched, asks again). A daily one's date becomes the daily date and the
+        // last daily played. Public for tests, which answer held requests with it.
+        public void _TakePuzzle(string id, string fen, int[] solution, int rating, string themes, string date) {
+            int asked = puzzleRequest;
+            puzzleRequest = PuzzleRequestNone;
+            if (asked == PuzzleRequestNone || !Utilities.IsValid(board) || !board.CanLoadPuzzle()) return;
+            bool daily = date != null && date.Length != 0;
+            if (daily != board.puzzleDaily) {
+                if (board.puzzleState == ChessBoard.PuzzleLoading) _RequestNextPuzzle();
+                return;
+            }
+            if (board.LoadPuzzle(id, fen, solution, rating, themes, daily ? date : "") != ChessBoard.InputAccepted) {
+                puzzleFailReason = ChessPuzzleSource.FailNoPuzzle;
+                return;
+            }
+            if (daily) {
+                puzzleDailyDate = date;
+                ChessPuzzleProfile._SetLastDaily(puzzleProfilePrefix, date);
+            }
+            _UpdateButtons();
+        }
+
+        // A daily year's days answered: the day it was asked for is taken from them (TakeDayFrom). Public for tests.
+        public void _TakePuzzleYear(int year, string[] ids) {
+            puzzleRequest = PuzzleRequestNone;
+            puzzleDailyYear = year;
+            puzzleDailyYearIds = ids;
+            if (!Utilities.IsValid(board) || !board.IsPuzzleSession() || !board.puzzleDaily || ids == null) return;
+            int index = ids.Length;
+            if (puzzleYearDirection > 0) index = -1;
+            if (puzzleYearStepping) {
+                int y;
+                int month;
+                int day;
+                if (ChessPuzzleData._ParseDate(puzzleDailyDate, out y, out month, out day) && y == year) {
+                    index = ChessPuzzleData._DayIndex(year, month, day);
+                }
+            }
+            TakeDayFrom(year, index, puzzleYearDirection);
+            _UpdateButtons();
+        }
+
+        // A request failed (ChessPuzzleSource.Fail*, with a download's error): said on the status bars until the next
+        // request. Public for tests.
+        public void _TakePuzzleFailure(int reason, string error) {
+            puzzleRequest = PuzzleRequestNone;
+            puzzleFailReason = reason == 0 ? ChessPuzzleSource.FailDownload : reason;
+            puzzleFailError = error == null ? "" : error;
+            _UpdateButtons();
+            _UpdateStatus();
         }
 
         static void SetShown(GameObject[] objects, bool shown) {
@@ -1201,7 +1866,12 @@ namespace SiggiChessBoard {
                 SetShown(preGamePanels, _PreGameShown());
                 SetShown(inGamePanels, _InGameShown());
                 SetShown(replayPanels, _ReplayShown());
-                SetShown(clockSetupParts, board.CanSetClock());
+                int puzzleEnd = _PuzzleEnd();
+                SetShown(whitePuzzlePanels, puzzleEnd == ChessRules.White);
+                SetShown(blackPuzzlePanels, puzzleEnd == ChessRules.Black);
+                SetShown(whitePuzzleStatusPanels, puzzleEnd == ChessRules.White);
+                SetShown(blackPuzzleStatusPanels, puzzleEnd == ChessRules.Black);
+                SetShown(clockSetupParts, _ClockSetupShown());
                 SetLabels(clockValueLabels, _ClockText(board.baseTime, board.increment));
                 UpdateResetWarning(board._ServerTime());
             }
@@ -1369,8 +2039,25 @@ namespace SiggiChessBoard {
             SetLabels(whiteNameLabels, _PlayerName(ChessRules.White));
             SetLabels(blackClockLabels, _PlayerClockAt(ChessRules.Black, now));
             SetLabels(blackNameLabels, _PlayerName(ChessRules.Black));
-            SetLabels(statusLabels, _StatusTextAt(now));
+            // At a puzzle table (16.12) the players and clocks are hidden, and in a session the status says what the
+            // status bars do.
+            bool puzzle = _PuzzleEnd() != ChessRules.NoColor;
+            ShowLabels(whiteClockLabels, !puzzle);
+            ShowLabels(whiteNameLabels, !puzzle);
+            ShowLabels(blackClockLabels, !puzzle);
+            ShowLabels(blackNameLabels, !puzzle);
+            string puzzleStatus = _PuzzleStatusText();
+            SetLabels(statusLabels, puzzle && board.IsPuzzleSession() ? puzzleStatus : _StatusTextAt(now));
             SetLabels(replayStatusLabels, valid && board.replayMode ? _ReplayPanelText() : "");
+            SetLabels(puzzleStatusLabels, puzzleStatus);
+            SetLabels(puzzleRatingLabels, _PuzzleRatingText());
+        }
+
+        static void ShowLabels(TextMeshProUGUI[] labels, bool shown) {
+            for (int i = 0; i < labels.Length; i++) {
+                TextMeshProUGUI label = labels[i];
+                if (Utilities.IsValid(label) && label.gameObject.activeSelf != shown) label.gameObject.SetActive(shown);
+            }
         }
 
         static void SetLabels(TextMeshProUGUI[] labels, string text) {
@@ -1485,7 +2172,10 @@ namespace SiggiChessBoard {
             int lifecycle = board.lifecycle;
             if (lifecycle == ChessBoard.LifecycleReset) return texts[TextStatusReset];
             string text = "";
-            if (lifecycle == ChessBoard.LifecycleLobby) {
+            if (lifecycle == ChessBoard.LifecycleLobby && board.mode == ChessGame.ModePuzzle) {
+                // A puzzle session has no clock (16.12).
+                text = I18n.Format(texts[TextStatusLobbyPuzzle], new string[] { "mode", _ModeText(texts, board.mode) });
+            } else if (lifecycle == ChessBoard.LifecycleLobby) {
                 text = I18n.Format(texts[TextStatusLobby], new string[] {
                     "mode", _ModeText(texts, board.mode), "clock", _ClockTextFor(texts, board.baseTime, board.increment) });
             } else if (lifecycle == ChessBoard.LifecycleLoaded) {

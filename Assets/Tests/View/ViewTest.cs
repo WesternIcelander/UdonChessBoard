@@ -82,6 +82,8 @@ public class ViewTest : ChessTest {
         Check(view.board == board && ui.board == board, "the view and the UI on the board", "they aren't");
         CheckString(view.LocalSpaceProblem(), "", "the view's objects in its local space (step 12.2)");
         localName = Networking.LocalPlayer.displayName;
+        // The UI's puzzle profile under test keys (16.12), never the player's own puzzle rating.
+        ui.puzzleProfilePrefix = PuzzleProfilePrefix;
         // Every check but the animation checks (9.5b) looks at pieces in place straight after a change.
         savedAnimate = view.animateMoves;
         view.animateMoves = false;
@@ -714,6 +716,8 @@ public class ViewTest : ChessTest {
         "ClockLess", "IncrementMore", "IncrementLess", "Reset", "ResignWhite", "ResignBlack", "DrawWhite", "DrawBlack",
         "DeclineDrawWhite", "DeclineDrawBlack", "Replay", "Pgn", "First", "Back", "Forward", "Last", "TakebackWhite",
         "TakebackBlack", "BackWhite", "BackBlack", "ImHere", "ModeStandard", "ModeChess960", "ModePuzzle",
+        "PuzzleMinus100", "PuzzleMinus10", "PuzzlePlus10", "PuzzlePlus100", "PuzzleReset", "PuzzleMode", "PuzzleCalendar",
+        "PuzzleHint", "PuzzleShowMove", "PuzzleNext",
     };
 
     // The eighth frame: every action has its buttons, each with a label; in each state (a reset board, the local
@@ -3321,6 +3325,19 @@ public class ViewTest : ChessTest {
         SetRequestRules(false);
         view._SetInputStyle(savedSoundStyle);
         RunPuzzleChecks();
+        puzzleProfileWaitUntil = Time.time + 60;
+        SendCustomEventDelayedFrames(nameof(WaitForPuzzleProfile), 1);
+    }
+
+    // The puzzle UI's checks (16.12) need the local player's PlayerData restored (OnPlayerRestored); then the last
+    // checks.
+    public void WaitForPuzzleProfile() {
+        if (!ui.puzzleProfileReady && Time.time < puzzleProfileWaitUntil) {
+            SendCustomEventDelayedFrames(nameof(WaitForPuzzleProfile), 1);
+            return;
+        }
+        Check(ui.puzzleProfileReady, "puzzle UI: the local player's PlayerData restored", "not within 60 s");
+        if (ui.puzzleProfileReady) RunPuzzleUIChecks();
         view.animateMoves = savedAnimate;
         view.muted = false;
         ui.muted = false;
@@ -3493,6 +3510,407 @@ public class ViewTest : ChessTest {
         int color;
         if (!ChessPuzzleData._ConvertMoves(fen, uci, out solution, out color)) return new int[0];
         return solution;
+    }
+
+    // ---- 16.12: the Puzzle Controls and the status bars ----
+
+    // The UI's puzzle profile keys here (never the player's own).
+    const string PuzzleProfilePrefix = "chess.test.ui.puzzle.";
+    float puzzleProfileWaitUntil;
+    // The source's answers, from fixed text in the site's formats (ChessPuzzleData parses them as the source does): a
+    // data file and a daily file of 2024 with three days.
+    string[] fixedIds;
+    string[] fixedFens;
+    string[] fixedMoves;
+    int[] fixedRatings;
+    string[] fixedThemes;
+    string[] dailyIds;
+    string[] dailyFens;
+    string[] dailyMoves;
+    int[] dailyRatings;
+    string[] dailyThemes;
+
+    // The Puzzle Controls and the status bars, driven through _PressButton with the UI's requests held and answered
+    // here from fixed text (no download): shown at the player's end to everyone and the other panels hidden; the
+    // starting rating's steps, Start setting it and asking for a rated puzzle, a failure's text, a hint (unrated, the
+    // id remembered), a wrong move (a loss applied as ChessGlicko says, the rating and change sent to the board), a
+    // win, each Next label, skipping, Rated / Daily, the newest daily day and stepping through the calendar to its
+    // end, Reset asking first, a watcher's view; the board cleared after.
+    void RunPuzzleUIChecks() {
+        string s = "puzzle UI";
+        ChessPuzzleProfile._Reset(PuzzleProfilePrefix);
+        int skipped;
+        string data = "#v1\nzICI2;" + PromotionPuzzleFen + ";" + PromotionPuzzleUci + ";1500;advancedPawn crushing\n"
+            + "ctYLN;" + BlackPuzzleFen + ";" + BlackPuzzleUci + ";1600;mate mateIn2 short\n"
+            + "ctYLX;" + BlackPuzzleFen + ";" + BlackPuzzleUci + ";1650;mate mateIn2 short\n";
+        CheckInt(ChessPuzzleData._ParseData(data, out fixedIds, out fixedFens, out fixedMoves, out fixedRatings,
+            out fixedThemes, out skipped), 3, s + ": the fixed data file read");
+        string daily = "#d1\n2024-01-02;zICI2;" + PromotionPuzzleFen + ";" + PromotionPuzzleUci + ";1500;advancedPawn\n"
+            + "2024-06-15;ctYLN;" + BlackPuzzleFen + ";" + BlackPuzzleUci + ";1600;mate mateIn2\n"
+            + "2024-12-30;ctYLX;" + BlackPuzzleFen + ";" + BlackPuzzleUci + ";1650;mate mateIn2\n";
+        Check(ChessPuzzleData._ParseDaily(daily, 2024, out dailyIds, out dailyFens, out dailyMoves, out dailyRatings,
+            out dailyThemes, out skipped) >= 0, s + ": the fixed daily file read", "refused");
+        ui.puzzleRequestsHeld = true;
+        ui.puzzleStartRating = (int)ChessGlicko.StartRating;
+        ui.puzzleDailyDate = "";
+        ui.puzzleDailyYearIds = null;
+        ui.puzzleDailyFirst = 2024;
+        ui.puzzleDailyLast = 2024;
+        ui.puzzleRequest = ChessBoardUI.PuzzleRequestNone;
+        ui.armedUntil[ChessBoardUI.ButtonPuzzleReset] = 0;
+        board._ClearState();
+        Unforce();
+        CheckPuzzlePanels(ChessRules.NoColor, s + ": a reset board");
+
+        // A watcher's view: Ana's table at White's end, then Bob's at Black's; no buttons, the board's rating.
+        CheckInt(board.JoinAs(ChessRules.White, "Ana"), ChessBoard.InputAccepted, s + ": Ana joined White");
+        CheckInt(board.SetModeAs("Ana", ChessGame.ModePuzzle), ChessBoard.InputAccepted, s + ": Ana chose Puzzle");
+        CheckPuzzlePanels(ChessRules.White, s + ": Ana's lobby");
+        CheckButtons("Reset?", s + ": Ana's lobby, watched");
+        CheckPuzzleLabels(ui.puzzleRatingLabels, "", s + ": Ana's lobby: no rating sent yet");
+        CheckInt(board.SetPuzzlePlayerRatingAs("Ana", 1234, 0), ChessBoard.InputAccepted, s + ": Ana's rating sent");
+        CheckPuzzleLabels(ui.puzzleRatingLabels, "1234", s + ": Ana's lobby: her rating");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_lobby"), s + ": Ana's lobby: the status bar");
+        CheckPuzzleLabels(ui.puzzleTitleLabels, Text("puzzle_title"), s + ": the title");
+        CheckPuzzleLabels(ui.puzzleCreditLabels, Text("puzzle_credit"), s + ": the credit");
+        CheckPuzzleLabels(ui.puzzleRatingCaptionLabels, Text("puzzle_rating_label"), s + ": the rating's caption");
+        CheckPuzzleLabels(ui.statusLabels, TextWith("status_lobby_puzzle", new string[] { "mode", Text("mode_puzzle") }),
+            s + ": Ana's lobby: the status display");
+        CheckRefused(ChessBoardUI.ButtonPuzzleNext, s + ": Ana's lobby");
+        board._ClearState();
+        CheckInt(board.JoinAs(ChessRules.Black, "Bob"), ChessBoard.InputAccepted, s + ": Bob joined Black");
+        CheckInt(board.SetModeAs("Bob", ChessGame.ModePuzzle), ChessBoard.InputAccepted, s + ": Bob chose Puzzle");
+        CheckInt(board.StartPuzzleAs("Bob"), ChessBoard.InputAccepted, s + ": Bob started");
+        CheckPuzzlePanels(ChessRules.Black, s + ": Bob's session");
+        CheckPanels("Reset?", s + ": Bob's session");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_loading"), s + ": Bob's session: loading");
+        CheckPuzzleLabels(ui.statusLabels, Text("puzzle_status_loading"), s + ": Bob's session: the status display");
+
+        // The local player's lobby at White's end, Puzzle chosen in the popup.
+        board._ClearState();
+        Unforce();
+        ui._PressJoinStartWhite();
+        ui._PressMode();
+        ui._SetModePuzzle();
+        CheckInt(board.mode, ChessGame.ModePuzzle, s + ": Puzzle chosen");
+        CheckPuzzlePanels(ChessRules.White, s + ": own lobby");
+        CheckPanels("PreGame ModeSetup Reset", s + ": own lobby");
+        string steps = "PuzzleMinus100 PuzzleMinus10 PuzzlePlus10 PuzzlePlus100";
+        CheckButtons("LeaveWhite Mode Reset " + steps + " PuzzleMode PuzzleCalendar PuzzleNext", s + ": own lobby");
+        CheckLabel(ChessBoardUI.ButtonPuzzleNext, Text("puzzle_next_start"), s + ": own lobby");
+        CheckLabel(ChessBoardUI.ButtonPuzzleMode, PuzzleModeLabel(false), s + ": own lobby");
+        CheckLabel(ChessBoardUI.ButtonPuzzleCalendar, Text("puzzle_calendar"), s + ": own lobby");
+        CheckLabel(ChessBoardUI.ButtonPuzzleRatingMinus100, "-100", s + ": own lobby");
+        CheckLabel(ChessBoardUI.ButtonPuzzleRatingPlus10, "+10", s + ": own lobby");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleCalendar, true, s + ": own lobby, rated");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, false, s + ": own lobby");
+        CheckPuzzleLabels(ui.puzzleRatingLabels, "1500", s + ": own lobby: 1500 to start");
+        CheckInt(board.puzzlePlayerRating, 1500, s + ": own lobby: 1500 sent to the board");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_lobby"), s + ": own lobby: the status bar");
+        CheckRefused(ChessBoardUI.ButtonPuzzleReset, s + ": own lobby, no rating set");
+
+        // The starting rating's steps.
+        ui._PressPuzzleRatingPlus100();
+        ui._PressPuzzleRatingPlus100();
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleRatingMinus10), ChessBoard.InputAccepted, s + ": -10 pressed");
+        ui._PressPuzzleRatingPlus10();
+        CheckPuzzleLabels(ui.puzzleRatingLabels, "1700", s + ": +100 +100 -10 +10");
+        CheckInt(board.puzzlePlayerRating, 1700, s + ": 1700 sent to the board");
+        ui.puzzleStartRating = 420;
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleRatingMinus100, true, s + ": at 420");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleRatingMinus10, false, s + ": at 420");
+        CheckRefused(ChessBoardUI.ButtonPuzzleRatingMinus100, s + ": at 420");
+        ui.puzzleStartRating = 2950;
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleRatingPlus100, true, s + ": at 2950");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleRatingPlus10, false, s + ": at 2950");
+        ui.puzzleStartRating = 1700;
+        Check(!ChessPuzzleProfile._IsSet(Networking.LocalPlayer, PuzzleProfilePrefix), s + ": no rating set before Start",
+            "set");
+
+        // Start: the rating set, the session started, a rated puzzle asked for.
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleNext), ChessBoard.InputAccepted, s + ": Start pressed");
+        Check(board.IsPuzzleSession(), s + ": Start: a session", "lifecycle " + board.lifecycle);
+        Check(ChessPuzzleProfile._IsSet(Networking.LocalPlayer, PuzzleProfilePrefix)
+            && ChessPuzzleProfile._Rating(Networking.LocalPlayer, PuzzleProfilePrefix) == 1700,
+            s + ": Start: the rating set to 1700", "set " + ChessPuzzleProfile._IsSet(Networking.LocalPlayer,
+            PuzzleProfilePrefix) + ", " + ChessPuzzleProfile._Rating(Networking.LocalPlayer, PuzzleProfilePrefix));
+        CheckRequest(ChessBoardUI.PuzzleRequestRated, 1700, 0, 0, s + ": Start");
+        CheckPuzzlePanels(ChessRules.White, s + ": session");
+        CheckPanels("Reset", s + ": session");
+        CheckButtons("Reset PuzzleReset PuzzleMode PuzzleCalendar PuzzleHint PuzzleShowMove PuzzleNext",
+            s + ": session, loading");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, true, s + ": waiting for the puzzle");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleHint, true, s + ": waiting for the puzzle");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleShowMove, true, s + ": waiting for the puzzle");
+        CheckLabel(ChessBoardUI.ButtonPuzzleReset, Text("puzzle_reset_rating"), s + ": session");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_loading"), s + ": loading");
+        CheckPuzzleLabels(ui.statusLabels, Text("puzzle_status_loading"), s + ": loading: the status display");
+
+        // A failure, said until Next asks again.
+        ui._TakePuzzleFailure(ChessPuzzleSource.FailDownload, "404 Not Found");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, TextWith("puzzle_status_error_download",
+            new string[] { "error", "404 Not Found" }), s + ": a download failed");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, false, s + ": after a failure");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleNext), ChessBoard.InputAccepted, s + ": Next after a failure");
+        CheckRequest(ChessBoardUI.PuzzleRequestRated, 1700, 0, 0, s + ": Next after a failure");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_loading"), s + ": asked again");
+        ui._TakePuzzleFailure(ChessPuzzleSource.FailNoPuzzle, "");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_error_no_puzzle"), s + ": no puzzle");
+        ui._PressPuzzleNext();
+
+        // zICI2 answered: as White, a hint (unrated), the moves shown and played for the player.
+        AnswerFixed(0, s + ": zICI2");
+        CheckString(board.puzzleId, "zICI2", s + ": zICI2 loaded");
+        CheckInt(ui.puzzleRequest, ChessBoardUI.PuzzleRequestNone, s + ": zICI2: nothing asked");
+        CheckLabel(ChessBoardUI.ButtonPuzzleNext, Text("puzzle_next_skip"), s + ": zICI2 loaded");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, s + ": zICI2: ...Rd2");
+        string zici2 = TextWith("puzzle_status_id", new string[] { "id", "zICI2" });
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_find_white") + "\n" + zici2, s + ": zICI2 to play");
+        CheckPuzzleLabels(ui.statusLabels, Text("puzzle_status_find_white") + "\n" + zici2,
+            s + ": zICI2 to play: the status display");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleHint, false, s + ": zICI2 to play");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleHint), ChessBoard.InputAccepted, s + ": Hint pressed");
+        Check(board.puzzleHinted, s + ": Hint: the hint shows", "it doesn't");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleHint, true, s + ": a hint showing");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_find_white") + "\n" + Text("puzzle_status_unrated")
+            + "\n" + zici2, s + ": unrated after the hint");
+        Check(ChessPuzzleData._IsRecent(ChessPuzzleProfile._Recent(Networking.LocalPlayer, PuzzleProfilePrefix), "zICI2"),
+            s + ": unrated: zICI2 remembered", "not in the recent ids");
+        CheckInt(ChessPuzzleProfile._Played(Networking.LocalPlayer, PuzzleProfilePrefix), 0,
+            s + ": unrated: no puzzle played");
+        ui._PressPuzzleShowMove();
+        Check(board.puzzleShown, s + ": Show Next Move: shown", "not shown");
+        ui._PressPuzzleShowMove();
+        CheckInt(board.moveCount, 2, s + ": Show Next Move again: h8=Q played");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, s + ": zICI2: ...Rxc2+");
+        ui._PressPuzzleShowMove();
+        ui._PressPuzzleShowMove();
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, s + ": zICI2 solved");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, TextWith("puzzle_status_result_unrated",
+            new string[] { "result", Text("puzzle_status_solved") }) + "\n" + zici2, s + ": zICI2 solved, unrated");
+        CheckLabel(ChessBoardUI.ButtonPuzzleNext, Text("puzzle_next_next"), s + ": zICI2 solved");
+        CheckPuzzleLabels(ui.puzzleRatingLabels, "1700", s + ": zICI2 solved: the rating unchanged");
+
+        // Next Puzzle: ctYLN, as Black, a wrong move: a loss applied as ChessGlicko says.
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleNext), ChessBoard.InputAccepted, s + ": Next Puzzle pressed");
+        CheckRequest(ChessBoardUI.PuzzleRequestRated, 1700, 0, 0, s + ": Next Puzzle");
+        AnswerFixed(1, s + ": ctYLN");
+        CheckInt(board._PlayPuzzleReply(), ChessBoard.InputAccepted, s + ": ctYLN: Kh4");
+        string ctyln = TextWith("puzzle_status_id", new string[] { "id", "ctYLN" });
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_find_black") + "\n" + ctyln, s + ": ctYLN to play");
+        float rating = ChessPuzzleProfile._Rating(Networking.LocalPlayer, PuzzleProfilePrefix);
+        float deviation = ChessPuzzleProfile._Deviation(Networking.LocalPlayer, PuzzleProfilePrefix);
+        float volatility = ChessPuzzleProfile._Volatility(Networking.LocalPlayer, PuzzleProfilePrefix);
+        float lossRating;
+        float lossDeviation;
+        float lossVolatility;
+        ChessGlicko._PuzzleResult(rating, deviation, volatility, 1600, "mate mateIn2 short", false, out lossRating,
+            out lossDeviation, out lossVolatility);
+        board.PieceDroppedAs(localName, Sq("e3"), Sq("e1"));
+        Check(board.puzzleFailed, s + ": ctYLN: Qe1 wrong", "not failed");
+        Redraw();
+        CheckRating(lossRating, s + ": ctYLN failed: the loss applied");
+        int lost = Mathf.RoundToInt(lossRating);
+        CheckInt(board.puzzlePlayerRating, lost, s + ": ctYLN failed: the rating sent");
+        CheckInt(board.puzzleRatingChange, lost - 1700, s + ": ctYLN failed: the change sent");
+        CheckInt(ChessPuzzleProfile._Played(Networking.LocalPlayer, PuzzleProfilePrefix), 1, s + ": one played");
+        CheckPuzzleLabels(ui.puzzleRatingLabels, lost.ToString(), s + ": ctYLN failed: the rating shown");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_find_black") + "\n" + Text("puzzle_status_wrong")
+            + "\n" + ctyln, s + ": ctYLN after the wrong move");
+        CheckInt(board.PieceDroppedAs(localName, Sq("e3"), Sq("f4")), ChessBoard.InputAccepted, s + ": ctYLN: Qf4+");
+        board._PlayPuzzleReply();
+        CheckInt(board.PieceDroppedAs(localName, Sq("f4"), Sq("g4")), ChessBoard.InputAccepted, s + ": ctYLN: Qxg4#");
+        Redraw();
+        CheckRating(lossRating, s + ": ctYLN finished: applied once");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, TextWith("puzzle_status_result_rated", new string[] {
+            "result", Text("puzzle_status_failed"), "change", (lost - 1700).ToString() }) + "\n" + ctyln,
+            s + ": ctYLN failed, with the change");
+
+        // ctYLX: skipped once under way (Skip Puzzle), then solved: a win.
+        ui._PressPuzzleNext();
+        AnswerFixed(2, s + ": ctYLX");
+        CheckLabel(ChessBoardUI.ButtonPuzzleNext, Text("puzzle_next_skip"), s + ": ctYLX loaded");
+        CheckInt(board.puzzleRatingChange, 0, s + ": ctYLX: the change back to 0");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleNext), ChessBoard.InputAccepted, s + ": Skip Puzzle pressed");
+        CheckInt(board.puzzleState, ChessBoard.PuzzleLoading, s + ": skipped: waiting for the next");
+        CheckRequest(ChessBoardUI.PuzzleRequestRated, lost, 0, 0, s + ": Skip Puzzle");
+        CheckInt(ChessPuzzleProfile._Played(Networking.LocalPlayer, PuzzleProfilePrefix), 1, s + ": skipped: not played");
+        AnswerFixed(2, s + ": ctYLX again");
+        board._PlayPuzzleReply();
+        rating = ChessPuzzleProfile._Rating(Networking.LocalPlayer, PuzzleProfilePrefix);
+        deviation = ChessPuzzleProfile._Deviation(Networking.LocalPlayer, PuzzleProfilePrefix);
+        volatility = ChessPuzzleProfile._Volatility(Networking.LocalPlayer, PuzzleProfilePrefix);
+        float winRating;
+        float winDeviation;
+        float winVolatility;
+        ChessGlicko._PuzzleResult(rating, deviation, volatility, 1650, "mate mateIn2 short", true, out winRating,
+            out winDeviation, out winVolatility);
+        board.PieceDroppedAs(localName, Sq("e3"), Sq("f4"));
+        board._PlayPuzzleReply();
+        board.PieceDroppedAs(localName, Sq("f4"), Sq("g4"));
+        Redraw();
+        CheckInt(board.puzzleState, ChessBoard.PuzzleSolved, s + ": ctYLX solved");
+        CheckRating(winRating, s + ": ctYLX solved: the win applied");
+        int won = Mathf.RoundToInt(winRating);
+        CheckPuzzleLabels(ui.puzzleStatusLabels, TextWith("puzzle_status_result_rated", new string[] {
+            "result", Text("puzzle_status_solved"), "change", "+" + (won - lost) }) + "\n"
+            + TextWith("puzzle_status_id", new string[] { "id", "ctYLX" }), s + ": ctYLX solved, with the change");
+        CheckInt(ChessPuzzleProfile._Played(Networking.LocalPlayer, PuzzleProfilePrefix), 2, s + ": two played");
+
+        // Daily: the newest day with a puzzle, then stepping earlier through the calendar to its end.
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleMode), ChessBoard.InputAccepted, s + ": Mode pressed");
+        Check(board.puzzleDaily, s + ": Mode: daily", "rated");
+        CheckLabel(ChessBoardUI.ButtonPuzzleMode, PuzzleModeLabel(true), s + ": daily");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleCalendar, false, s + ": daily");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleCalendar), ChessBoard.InputAccepted, s + ": Calendar pressed");
+        Check(ui.puzzleCalendarOpen, s + ": Calendar: open", "closed");
+        ui._PressPuzzleCalendar();
+        Check(!ui.puzzleCalendarOpen, s + ": Calendar again: closed", "open");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestYear, 0, 2024, 0, s + ": daily: the newest year asked for");
+        ui._TakePuzzleYear(2024, dailyIds);
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 12, 30),
+            s + ": daily: its last day with a puzzle asked for");
+        AnswerDaily(2024, 12, 30, s + ": 2024-12-30");
+        CheckString(board.puzzleDate, "2024-12-30", s + ": 2024-12-30 loaded");
+        CheckString(ChessPuzzleProfile._LastDaily(Networking.LocalPlayer, PuzzleProfilePrefix), "2024-12-30",
+            s + ": 2024-12-30: the last daily played");
+        board._PlayPuzzleReply();
+        CheckPuzzleLabels(ui.puzzleStatusLabels, Text("puzzle_status_find_black") + "\n" + TextWith(
+            "puzzle_status_id_daily", new string[] { "date", "2024-12-30", "id", "ctYLX" }), s + ": 2024-12-30 to play");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, false, s + ": 2024-12-30, earlier days left");
+        board.PieceDroppedAs(localName, Sq("e3"), Sq("e1"));
+        Redraw();
+        CheckRating(winRating, s + ": a daily puzzle failed: the rating unchanged");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 6, 15),
+            s + ": Skip Puzzle: the day before with a puzzle");
+        ui._TakePuzzleFailure(ChessPuzzleSource.FailNoPuzzle, "");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, TextWith("puzzle_status_error_no_daily_puzzle",
+            new string[] { "date", "2024-06-15" }), s + ": no daily puzzle");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 6, 15),
+            s + ": the same day asked for again");
+        AnswerDaily(2024, 6, 15, s + ": 2024-06-15");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 1, 2),
+            s + ": the first day with a puzzle asked for");
+        AnswerDaily(2024, 1, 2, s + ": 2024-01-02");
+        Check(ui._PuzzleAtCalendarEnd(), s + ": 2024-01-02: the calendar's end", "not at the end");
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, true, s + ": at the calendar's end");
+        CheckRefused(ChessBoardUI.ButtonPuzzleNext, s + ": at the calendar's end");
+        ChessPuzzleProfile._SetDirection(PuzzleProfilePrefix, ChessPuzzleProfile.DirectionLater);
+        CheckChoiceGreyed(ChessBoardUI.ButtonPuzzleNext, false, s + ": Next Direction later");
+        ui._PressPuzzleNext();
+        CheckRequest(ChessBoardUI.PuzzleRequestDaily, 0, 2024, ChessPuzzleData._DayIndex(2024, 6, 15),
+            s + ": later: the next day with a puzzle asked for");
+        ui._TakePuzzleFailure(ChessPuzzleSource.FailNoDay, "");
+        CheckPuzzleLabels(ui.puzzleStatusLabels, TextWith("puzzle_status_error_no_day",
+            new string[] { "date", "2024-06-15" }), s + ": no such day");
+
+        // Back to rated, then Reset asking first: the ± buttons back at 1500.
+        ui._PressPuzzleMode();
+        Check(!board.puzzleDaily, s + ": Mode again: rated", "daily");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleReset), ChessBoard.InputRejected, s + ": Reset asks first");
+        CheckLabel(ChessBoardUI.ButtonPuzzleReset, Text("puzzle_reset_sure"), s + ": Reset asks");
+        Check(ChessPuzzleProfile._IsSet(Networking.LocalPlayer, PuzzleProfilePrefix), s + ": Reset asked: still set",
+            "cleared");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonPuzzleReset), ChessBoard.InputAccepted, s + ": Reset again");
+        Check(!ChessPuzzleProfile._IsSet(Networking.LocalPlayer, PuzzleProfilePrefix)
+            && ChessPuzzleProfile._Played(Networking.LocalPlayer, PuzzleProfilePrefix) == 0
+            && ChessPuzzleProfile._Recent(Networking.LocalPlayer, PuzzleProfilePrefix).Length == 0,
+            s + ": Reset: every key cleared", "not cleared");
+        CheckButtons("Reset " + steps + " PuzzleMode PuzzleCalendar PuzzleHint PuzzleShowMove PuzzleNext",
+            s + ": after Reset");
+        CheckPuzzleLabels(ui.puzzleRatingLabels, "1500", s + ": after Reset: 1500");
+        CheckInt(board.puzzlePlayerRating, 1500, s + ": after Reset: 1500 sent");
+
+        // The board reset: every puzzle panel hidden, the players and clocks back.
+        CheckInt(board.ResetBoardAs(localName, true), ChessBoard.InputAccepted, s + ": the board reset");
+        CheckPuzzlePanels(ChessRules.NoColor, s + ": the board reset");
+        CheckButtons("JoinStartWhite JoinStartBlack", s + ": the board reset");
+        ui.puzzleRequestsHeld = false;
+        ui.puzzleRequest = ChessBoardUI.PuzzleRequestNone;
+        ChessPuzzleProfile._Reset(PuzzleProfilePrefix);
+        board._ClearState();
+        Redraw();
+    }
+
+    // The Puzzle Controls' Mode label: "Mode: Rated" or "Mode: Daily".
+    string PuzzleModeLabel(bool daily) {
+        return TextWith("button_mode", new string[] { "mode", Text(daily ? "puzzle_mode_daily" : "puzzle_mode_rated") });
+    }
+
+    // Answers the UI's held request with the fixed data file's puzzle at index, as rated.
+    void AnswerFixed(int index, string name) {
+        int[] solution = PuzzleMoves(fixedFens[index], fixedMoves[index]);
+        Check(solution.Length > 0, name + ": converted", "refused");
+        ui._TakePuzzle(fixedIds[index], fixedFens[index], solution, fixedRatings[index], fixedThemes[index], "");
+        CheckString(board.puzzleId, fixedIds[index], name + ": loaded");
+    }
+
+    // Answers the UI's held request with the fixed daily file's puzzle of the day.
+    void AnswerDaily(int year, int month, int day, string name) {
+        int index = ChessPuzzleData._DayIndex(year, month, day);
+        int[] solution = PuzzleMoves(dailyFens[index], dailyMoves[index]);
+        ui._TakePuzzle(dailyIds[index], dailyFens[index], solution, dailyRatings[index], dailyThemes[index],
+            ChessPuzzleData._DateText(year, month, day));
+        CheckString(board.puzzleId, dailyIds[index], name + ": loaded");
+    }
+
+    // The UI's request waiting: its kind, and the rating, year and day index asked for.
+    void CheckRequest(int kind, int rating, int year, int day, string name) {
+        string have = ui.puzzleRequest + " " + ui.puzzleRequestRating + " " + ui.puzzleRequestYear + " "
+            + ui.puzzleRequestDay;
+        CheckString(have, kind + " " + rating + " " + year + " " + day, name + ": the request (kind rating year day)");
+    }
+
+    // The test profile's rating, to 0.01.
+    void CheckRating(float expected, string name) {
+        float have = ChessPuzzleProfile._Rating(Networking.LocalPlayer, PuzzleProfilePrefix);
+        Check(Mathf.Abs(have - expected) < 0.01f, name + ": the rating " + expected.ToString("F2"),
+            have.ToString("F2"));
+    }
+
+    // After a Refresh, the Puzzle Controls and status bar shown at end's end only (none for NoColor), and the status
+    // display's players and clocks hidden exactly while they show.
+    void CheckPuzzlePanels(int end, string name) {
+        Redraw();
+        string errors = PanelErrors(ui.whitePuzzlePanels, end == ChessRules.White, "Puzzle Controls White")
+            + PanelErrors(ui.blackPuzzlePanels, end == ChessRules.Black, "Puzzle Controls Black")
+            + PanelErrors(ui.whitePuzzleStatusPanels, end == ChessRules.White, "status bar White")
+            + PanelErrors(ui.blackPuzzleStatusPanels, end == ChessRules.Black, "status bar Black");
+        bool players = end == ChessRules.NoColor;
+        errors += LabelErrors(ui.whiteNameLabels, players, "White's name")
+            + LabelErrors(ui.whiteClockLabels, players, "White's clock")
+            + LabelErrors(ui.blackNameLabels, players, "Black's name")
+            + LabelErrors(ui.blackClockLabels, players, "Black's clock");
+        CheckInt(ui._PuzzleEnd(), end, name + ": _PuzzleEnd");
+        Check(errors.Length == 0, name + ": the puzzle panels " + (end == ChessRules.NoColor ? "hidden"
+            : "at " + (end == ChessRules.White ? "White" : "Black") + "'s end"), errors);
+    }
+
+    static string LabelErrors(TextMeshProUGUI[] labels, bool want, string name) {
+        if (labels.Length == 0) return name + " has no labels; ";
+        for (int i = 0; i < labels.Length; i++) {
+            if (!Utilities.IsValid(labels[i])) return name + " " + i + " missing; ";
+            if (labels[i].gameObject.activeSelf != want) return name + (want ? " hidden; " : " shown; ");
+        }
+        return "";
+    }
+
+    // After a Refresh, every label of labels says text.
+    void CheckPuzzleLabels(TextMeshProUGUI[] labels, string text, string name) {
+        Redraw();
+        string errors = labels.Length == 0 ? "no labels; " : "";
+        for (int i = 0; i < labels.Length; i++) {
+            if (!Utilities.IsValid(labels[i])) {
+                errors += i + " missing; ";
+            } else if (labels[i].text != text) {
+                errors += i + " says " + labels[i].text + "; ";
+            }
+        }
+        Check(errors.Length == 0, name + ": " + text, errors);
     }
 
     // Where square is drawn (the view's local space), worked out here: unturned, files a to h along +x and ranks 1 to

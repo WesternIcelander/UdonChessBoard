@@ -89,17 +89,18 @@ The buttons below (their `Button*` actions, `_Press…` events, `_PressButton`, 
 
 Replaced the two panels of 20-odd buttons (steps 9.4a, 9.4b, 10.2b, 11.2a, 11.2b, 13.1) with panels shown by the board's state and buttons that merge what the board has as separate actions. The board's methods and `Can…` checks are unchanged.
 
-- **Objects:** the **Chess Board UI** prefab ([Prefabs](prefabs.md#chess-board-ui)) holds the panels in `modeSetupPanels`, `resetPanels`, `preGamePanels`, `inGamePanels` and `replayPanels` (Pre-game, In-game and Replay one at each end of the table, in the same place, as only one of them shows; Mode Setup and Reset one each, beside the board; since 16.11 the mode popup, **ModeOptions**, in `modeOptionsPanels`), and each button in `buttons`, with its `Button*` action in `buttonActions` and its label in `buttonLabels`. Each button's UI Button calls the UI's `_Press…` event (the popup's `_SetModeStandard`, `_SetModeChess960`, `_SetModePuzzle`), which goes through `_PressButton(action)`. Each panel is a world-space canvas with `VRCUiShape` and a trigger `BoxCollider` of its size.
+- **Objects:** the **Chess Board UI** prefab ([Prefabs](prefabs.md#chess-board-ui)) holds the panels in `modeSetupPanels`, `resetPanels`, `preGamePanels`, `inGamePanels` and `replayPanels` (Pre-game, In-game and Replay one at each end of the table, in the same place, as only one of them shows; Mode Setup and Reset one each, beside the board; since 16.11 the mode popup, **ModeOptions**, in `modeOptionsPanels`; since 16.12 the **Puzzle Controls** in `whitePuzzlePanels` / `blackPuzzlePanels` and the **No Controls Status Bars** in `whitePuzzleStatusPanels` / `blackPuzzleStatusPanels`, one at each end, with their texts in `puzzleRatingLabels`, `puzzleRatingCaptionLabels`, `puzzleTitleLabels`, `puzzleCreditLabels` and `puzzleStatusLabels`), and each button in `buttons`, with its `Button*` action in `buttonActions` and its label in `buttonLabels` (the Puzzle Controls' ten buttons once per end). Each button's UI Button calls the UI's `_Press…` event (the popup's `_SetModeStandard`, `_SetModeChess960`, `_SetModePuzzle`; the Puzzle Controls' `_PressPuzzleRatingMinus100` … `_PressPuzzleNext`), which goes through `_PressButton(action)`. Each panel is a world-space canvas with `VRCUiShape` and a trigger `BoxCollider` of its size.
 - **Colours:** a panel acts for its own end's colour (`_ButtonColor(action)` gives an action's colour, from the action, not the panel), so a player answers and resigns for the side whose end they're at.
 - **Shown:** `_UpdateButtons` (on every `_Refresh`, after every press, once a second and when a press stops holding) shows the panels, and in them each button while `_ButtonApplies(action)` holds. A shown button is pressable only where `_ButtonEnabled(action)` says, and greyed out otherwise (its UI Button not `interactable`, its label faded). The once-a-second update covers what changes without the board changing: being an organizer, the board's idle time.
 
 | Panel | Shown while |
 |---|---|
-| **Mode Setup** | `CanSetMode() \|\| CanSetClock()`; its clock part only while `CanSetClock()` |
+| **Mode Setup** | `CanSetMode() \|\| CanSetClock()`; its clock part only while `CanSetClock()` and Puzzle isn't chosen (`_ClockSetupShown()`, 16.12) |
 | **Reset** | `CanReset()` |
 | **Pre-game** | the board is reset or in the lobby (a loaded board is always in replay) |
-| **In-game** | a game in progress or ended, outside replay |
-| **Replay Controls** | in replay |
+| **In-game** | a game in progress or ended, outside replay; not in a puzzle session |
+| **Replay Controls** | in replay (never in a puzzle session) |
+| **Puzzle Controls**, **No Controls Status Bar** (one of each at each end, step 16.12) | at the puzzle table's player's end (`_PuzzleEnd()`: Puzzle chosen in the lobby or a session, with a seat taken), for everyone |
 
 Ended games use the In-game panel, whose Resign and Draw then hide, since Replay and Export PGN are the only ways on from there.
 
@@ -110,7 +111,7 @@ Ended games use the In-game panel, whose Resign and Draw then hide, since Replay
 | **+ / -** (clock) | `SetClock` with the next or previous of `clockBaseSteps`, keeping the increment; below the shortest is no clock; a time between two steps (a loaded game's) goes to the next one that way. Greyed out with no step left | `CanSetClock()` |
 | **++ / --** (increment) | `SetClock` with the next or previous of `clockIncrementSteps`. Greyed out with no step left, and with no clock | `CanSetClock()` |
 | **Reset** | `ResetBoard()`, on a second press within `ConfirmSeconds` (3 s); the first says `Sure?` | `CanReset()` |
-| **Join/Start** (each colour) | `Join(color)` labelled Join where `CanJoin(color)`; otherwise `StartGame()` labelled Start, greyed out until both seats are filled | `CanJoin(color)` (not on a loaded board), or a seated player in the lobby |
+| **Join/Start** (each colour) | `Join(color)` labelled Join where `CanJoin(color)`; otherwise `StartGame()` labelled Start, greyed out until both seats are filled. With Puzzle chosen in the lobby only Join shows (the Puzzle Controls' Next starts) | `CanJoin(color)` (not on a loaded board), or a seated player in the lobby (not with Puzzle chosen) |
 | **Leave** (each colour) | `LeaveSeat(color)` | in the lobby, `CanLeaveSeat(color)` |
 | **Import PGN** | opens the PGN box to paste into; `Hide PGN` while it shows that | `CanImport()` |
 | **Load Here** | `LoadSelectedGame()`, the game picked on a history wall ([Archive](archive.md#loading-a-game-step-102b)) | `CanLoadGame()` and `board.arbiter.HasSelection()` |
@@ -123,6 +124,12 @@ Ended games use the In-game panel, whose Resign and Draw then hide, since Replay
 | **Takeback** (each colour) | `ContinueGame()` labelled `Continue from here` where `CanContinue()`; otherwise `AcceptTakeback(color)` labelled `Accept takeback`; otherwise `RequestTakeback(color)` labelled `Take back to here` | any of those checks |
 | **Back** (each colour) | `DeclineTakeback(color)` labelled `Decline takeback` where `CanDeclineTakeback(color)`; otherwise `LeaveReplay()` labelled `Back to game`; on a loaded board, which has no game to go back to, `Join(color)` or `LeaveSeat(color)` labelled Join or Leave | any of those checks |
 | **I'm here!** | `ConfirmPresence()` ([Inactivity](inactivity.md)) | while the reset warning shows |
+| **−100 −10 +10 +100** (Puzzle Controls) | steps the starting rating (`puzzleStartRating`, 1500 at first) within 400 to 3000; greyed out where a step would leave it | the puzzle table's player, their PlayerData restored, rated mode, the rating not set |
+| **Reset** (Puzzle Controls) | clears every `chess.puzzle.` key (`ChessPuzzleProfile._Reset`) on a second press within `ConfirmSeconds`; the first says `Sure?` (`puzzle_reset_rating`, `puzzle_reset_sure`) | the puzzle table's player, the rating set |
+| **Mode: Rated / Daily** | `SetPuzzleDaily(!puzzleDaily)`, a setting of the session synced on the board | the puzzle table's player |
+| **Calendar** | opens and closes the calendar (`puzzleCalendarOpen`, shown by step 16.13); greyed out in rated mode | the puzzle table's player |
+| **Hint**, **Show Next Move** | `PuzzleHint()`, `PuzzleShowMove()`; greyed out unless `CanPuzzleHint()` / `CanPuzzleShowMove()` | the player, in a session |
+| **Next** | `Start` in the lobby: sets the rating chosen (rated mode, rating not set), `StartPuzzle()` and asks for the first puzzle; `Skip Puzzle` while one is under way, `Next Puzzle` once solved or while waiting: `PuzzleSkip()` and asks for the next ([puzzles](puzzles.md#the-puzzle-controls-and-the-flow-on-the-players-client-step-1612)). Greyed out until the player's PlayerData is restored, while a puzzle is being fetched, and at the calendar's end in daily mode | the puzzle table's player |
 
 - **Replay Controls' status text** (`replayStatusLabels`) is `_ReplayPanelText()`: the status panel's replay line without its `Replay: ` (the panel says that itself) and with the ply on a line of its own: `2. Nf3`, then `(3 of 4)`.
 - **Pressed:** a press the board refuses changes nothing. A first press of Reset or Resign returns `InputRejected`, the board not having been asked. `armedUntil[action]` holds until when a press holds, for both `Sure?` and `No!`.

@@ -550,7 +550,9 @@ public static class PrefabTest {
             "_PressDrawBlack", "_PressDeclineDrawWhite", "_PressDeclineDrawBlack", "_PressEnterReplay", "_PressPgn",
             "_PressStepFirst", "_PressStepBack", "_PressStepForward", "_PressStepLast", "_PressTakebackWhite",
             "_PressTakebackBlack", "_PressBackWhite", "_PressBackBlack", "_PressImHere", "_SetModeStandard",
-            "_SetModeChess960", "_SetModePuzzle",
+            "_SetModeChess960", "_SetModePuzzle", "_PressPuzzleRatingMinus100", "_PressPuzzleRatingMinus10",
+            "_PressPuzzleRatingPlus10", "_PressPuzzleRatingPlus100", "_PressPuzzleReset", "_PressPuzzleMode",
+            "_PressPuzzleCalendar", "_PressPuzzleHint", "_PressPuzzleShowMove", "_PressPuzzleNext",
         };
         CheckIntValue(pressEvents.Length, ChessBoardUI.ButtonCount, "PrefabTest knows every button's event");
         UdonBehaviour udon = UdonSharpEditorUtility.GetBackingUdonBehaviour(ui);
@@ -627,6 +629,33 @@ public static class PrefabTest {
         }
         Check(options == "", "the UI's mode popup with Standard, Chess960 and Puzzle", options);
 
+        // The Puzzle Controls and the No Controls Status Bars (16.12): one of each at each end, the Puzzle Controls
+        // with a trigger collider and its ten buttons (wired above, once per end), and their labels: the rating, its
+        // caption, the title and the credit on each Puzzle Controls, the text on each status bar.
+        string puzzle = PuzzlePanelProblems(ui.whitePuzzlePanels, placed, "Puzzle Controls White")
+            + PuzzlePanelProblems(ui.blackPuzzlePanels, placed, "Puzzle Controls Black")
+            + PuzzlePanelProblems(ui.whitePuzzleStatusPanels, placed, "No Controls Status Bar White")
+            + PuzzlePanelProblems(ui.blackPuzzleStatusPanels, placed, "No Controls Status Bar Black");
+        if (puzzle == "") {
+            GameObject[] controls = { ui.whitePuzzlePanels[0], ui.blackPuzzlePanels[0] };
+            GameObject[] bars = { ui.whitePuzzleStatusPanels[0], ui.blackPuzzleStatusPanels[0] };
+            foreach (GameObject panel in controls) {
+                BoxCollider panelBox = panel.GetComponent<BoxCollider>();
+                if (panelBox == null || !panelBox.isTrigger) puzzle += " " + panel.name + " has no trigger collider;";
+                int panelButtons = 0;
+                for (int i = 0; i < count; i++) {
+                    if (ui.buttons[i] != null && ui.buttons[i].transform.parent == panel.transform) panelButtons++;
+                }
+                if (panelButtons != 10) puzzle += " " + panel.name + " has " + panelButtons + " buttons wired;";
+            }
+            puzzle += PuzzleLabelProblems(ui.puzzleRatingLabels, controls, "Rating", "rating")
+                + PuzzleLabelProblems(ui.puzzleRatingCaptionLabels, controls, "Rating Title", "caption")
+                + PuzzleLabelProblems(ui.puzzleTitleLabels, controls, "Puzzle Mode", "title")
+                + PuzzleLabelProblems(ui.puzzleCreditLabels, controls, "Lichess Credit", "credit")
+                + PuzzleLabelProblems(ui.puzzleStatusLabels, bars, "Status Bar", "status");
+        }
+        Check(puzzle == "", "the UI's Puzzle Controls and status bars at each end, with their labels", puzzle);
+
         bool box = ui.pgnBox != null && ui.pgnBox.transform.IsChildOf(placed.transform) && !ui.pgnBox.activeSelf
             && ui.pgnField != null && ui.pgnField.readOnly && ui.pgnPasteField != null && !ui.pgnPasteField.readOnly
             && ui.pgnCopyPart != null && ui.pgnPastePart != null && !ui.pgnPastePart.activeSelf
@@ -655,6 +684,27 @@ public static class PrefabTest {
             "the UI pointed at a board: the prefab still points at none", "it doesn't");
         Object.DestroyImmediate(placed);
         Object.DestroyImmediate(boardObject);
+    }
+
+    // One panel, the placed UI's child of that name.
+    static string PuzzlePanelProblems(GameObject[] panels, GameObject placed, string name) {
+        if (panels == null || panels.Length != 1 || panels[0] == null) return " no single " + name + ";";
+        if (panels[0].name != name || !panels[0].transform.IsChildOf(placed.transform)) {
+            return " " + name + " is " + panels[0].name + ";";
+        }
+        return "";
+    }
+
+    // One label per panel, in order, each the panel's child of that name.
+    static string PuzzleLabelProblems(TextMeshProUGUI[] labels, GameObject[] panels, string child, string name) {
+        if (labels == null || labels.Length != panels.Length) return " the " + name + " labels;";
+        for (int i = 0; i < panels.Length; i++) {
+            Transform expected = panels[i].transform.Find(child);
+            if (labels[i] == null || expected == null || labels[i].transform != expected) {
+                return " the " + name + " label " + i + ";";
+            }
+        }
+        return "";
     }
 
     static bool IsModeChoice(int action) {
