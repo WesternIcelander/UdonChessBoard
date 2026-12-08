@@ -124,7 +124,7 @@ All on the **UI**.
 |---|---|---|---|
 | `button_join` | Join | | Join/Start while the seat can be joined, and Back on a loaded board |
 | `button_leave` | Leave | | each seat's Leave, and Back on a loaded board |
-| `button_mode` | Mode: ${mode} | `mode` (`mode_standard`, `mode_chess960`) | the Mode button |
+| `button_mode` | Mode: ${mode} | `mode` (`mode_standard`, `mode_chess960`, `mode_puzzle`) | the Mode button |
 | `clock_caption` | Clock: | | beside the time control on Mode Setup |
 | `button_start` | Start | | Join/Start for a seated player |
 | `button_continue` | Continue from here | | Takeback, in the replay of a loaded game (or of a game one player plays both sides of) |

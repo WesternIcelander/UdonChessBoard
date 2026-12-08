@@ -549,7 +549,8 @@ public static class PrefabTest {
             "_PressIncrementLess", "_PressReset", "_PressResignWhite", "_PressResignBlack", "_PressDrawWhite",
             "_PressDrawBlack", "_PressDeclineDrawWhite", "_PressDeclineDrawBlack", "_PressEnterReplay", "_PressPgn",
             "_PressStepFirst", "_PressStepBack", "_PressStepForward", "_PressStepLast", "_PressTakebackWhite",
-            "_PressTakebackBlack", "_PressBackWhite", "_PressBackBlack", "_PressImHere",
+            "_PressTakebackBlack", "_PressBackWhite", "_PressBackBlack", "_PressImHere", "_SetModeStandard",
+            "_SetModeChess960", "_SetModePuzzle",
         };
         CheckIntValue(pressEvents.Length, ChessBoardUI.ButtonCount, "PrefabTest knows every button's event");
         UdonBehaviour udon = UdonSharpEditorUtility.GetBackingUdonBehaviour(ui);
@@ -585,7 +586,8 @@ public static class PrefabTest {
             bool single = action == ChessBoardUI.ButtonMode || action == ChessBoardUI.ButtonClockMore
                 || action == ChessBoardUI.ButtonClockLess || action == ChessBoardUI.ButtonIncrementMore
                 || action == ChessBoardUI.ButtonIncrementLess || action == ChessBoardUI.ButtonReset
-                || action == ChessBoardUI.ButtonImHere || ChessBoardUI._ButtonColor(action) != ChessRules.NoColor;
+                || action == ChessBoardUI.ButtonImHere || IsModeChoice(action)
+                || ChessBoardUI._ButtonColor(action) != ChessRules.NoColor;
             if (seen[action] != (single ? 1 : 2)) buttons += " action " + action + " " + seen[action] + " times;";
         }
         Check(count > 0 && buttons == "", "the UI's " + count + " buttons, each action on its panels, each calling the "
@@ -599,6 +601,31 @@ public static class PrefabTest {
             && ui.resetWarning != null && ui.resetWarningTitle != null && ui.resetWarningText != null
             && OneLabel(ui.clockCaptionLabels) && OneLabel(ui.clockValueLabels) && ui.clockSetupParts.Length == 2,
             "the UI's panels, clock parts and reset warning", "missing");
+
+        // The mode popup (16.11): one panel, holding the three choices in order, each wired as a button above.
+        string options = "";
+        if (ui.modeOptionsPanels == null || ui.modeOptionsPanels.Length != 1 || ui.modeOptionsPanels[0] == null
+            || !ui.modeOptionsPanels[0].transform.IsChildOf(placed.transform)) {
+            options = " no single popup panel;";
+        } else {
+            Transform popup = ui.modeOptionsPanels[0].transform;
+            int[] choices = { ChessBoardUI.ButtonModeStandard, ChessBoardUI.ButtonModeChess960,
+                ChessBoardUI.ButtonModePuzzle };
+            for (int c = 0; c < choices.Length; c++) {
+                int index = ui.buttonActions == null ? -1 : System.Array.IndexOf(ui.buttonActions, choices[c]);
+                if (index < 0 || index >= count) {
+                    options += " choice " + c + " not wired;";
+                } else if (ui.buttons[index].transform.parent != popup) {
+                    options += " " + ui.buttons[index].name + " outside the popup;";
+                } else if (ui.buttons[index].transform.GetSiblingIndex() != c) {
+                    options += " " + ui.buttons[index].name + " at " + ui.buttons[index].transform.GetSiblingIndex() + ";";
+                }
+            }
+            if (popup.GetComponent<VRC.SDK3.Components.VRCUiShape>() == null) options += " no VRCUiShape;";
+            BoxCollider popupBox = popup.GetComponent<BoxCollider>();
+            if (popupBox == null || !popupBox.isTrigger) options += " no trigger collider;";
+        }
+        Check(options == "", "the UI's mode popup with Standard, Chess960 and Puzzle", options);
 
         bool box = ui.pgnBox != null && ui.pgnBox.transform.IsChildOf(placed.transform) && !ui.pgnBox.activeSelf
             && ui.pgnField != null && ui.pgnField.readOnly && ui.pgnPasteField != null && !ui.pgnPasteField.readOnly
@@ -628,6 +655,11 @@ public static class PrefabTest {
             "the UI pointed at a board: the prefab still points at none", "it doesn't");
         Object.DestroyImmediate(placed);
         Object.DestroyImmediate(boardObject);
+    }
+
+    static bool IsModeChoice(int action) {
+        return action == ChessBoardUI.ButtonModeStandard || action == ChessBoardUI.ButtonModeChess960
+            || action == ChessBoardUI.ButtonModePuzzle;
     }
 
     static bool OneLabel(TextMeshProUGUI[] labels) {
@@ -662,10 +694,10 @@ public static class PrefabTest {
             UdonBehaviour udon = UdonSharpEditorUtility.GetBackingUdonBehaviour(ui);
             int own = 0;
             for (int i = 0; i < ui.buttons.Length; i++) {
-                if (ui.buttons[i] != null && ui.buttons[i].transform.IsChildOf(ui.transform)
-                    && PressEvent(ui.buttons[i].GetComponent<UnityEngine.UI.Button>(), udon).StartsWith("_Press")) {
-                    own++;
-                }
+                if (ui.buttons[i] == null || !ui.buttons[i].transform.IsChildOf(ui.transform)) continue;
+                string pressed = PressEvent(ui.buttons[i].GetComponent<UnityEngine.UI.Button>(), udon);
+                // The mode popup's choices (16.11) are _SetMode..., the rest _Press....
+                if (pressed.StartsWith("_Press") || pressed.StartsWith("_SetMode")) own++;
             }
             CheckIntValue(own, ui.buttons.Length, name + "'s buttons are its own, calling it");
         }

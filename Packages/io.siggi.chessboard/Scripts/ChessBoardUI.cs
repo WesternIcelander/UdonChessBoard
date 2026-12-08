@@ -30,6 +30,7 @@ namespace SiggiChessBoard {
         string textJoin = "";
         string textLeave = "";
         string textMode = "";
+        string textModePuzzle = "";
         string textClockCaption = "";
         string textStart = "";
         string textContinue = "";
@@ -100,7 +101,11 @@ namespace SiggiChessBoard {
         public const int ButtonBackWhite = 26;
         public const int ButtonBackBlack = 27;
         public const int ButtonImHere = 28;
-        public const int ButtonCount = 29;
+        // The mode popup's choices (step 16.11): the Mode button opens the popup, these choose and close it.
+        public const int ButtonModeStandard = 29;
+        public const int ButtonModeChess960 = 30;
+        public const int ButtonModePuzzle = 31;
+        public const int ButtonCount = 32;
         // The button objects in the world, with the Button* action of each and its label at the same index. A button's
         // UI Button calls the UI's _Press... event for its action.
         public GameObject[] buttons = new GameObject[0];
@@ -112,6 +117,11 @@ namespace SiggiChessBoard {
         public GameObject[] preGamePanels = new GameObject[0];
         public GameObject[] inGamePanels = new GameObject[0];
         public GameObject[] replayPanels = new GameObject[0];
+        // The mode popup (step 16.11, docs/puzzles.md, The mode): the Mode button opens and closes it, a choice in it
+        // closes it. Local to the presser (modeOptionsOpen), and closed whenever the local player can't choose the
+        // mode (the mode setup hidden, the mode forced).
+        public GameObject[] modeOptionsPanels = new GameObject[0];
+        [NonSerialized] public bool modeOptionsOpen;
         // Mode Setup's clock part beside its buttons: what's hidden while only the mode can be chosen, the caption, and
         // the time control chosen.
         public GameObject[] clockSetupParts = new GameObject[0];
@@ -195,7 +205,7 @@ namespace SiggiChessBoard {
         // (for Reset) change without the board changing.
         float nextButtonCheck;
         const float ButtonCheckInterval = 1;
-        // The label's alpha on a step button shown but not pressable (the UI Button's own tint greys its image).
+        // The label's alpha on a button shown but not pressable (the UI Button's own tint greys its image).
         const float DisabledLabelAlpha = 0.5f;
         // Sound effects (step 12.12): every sound but the move sounds (ChessBoardView's), from audioSource (a spatial
         // source the prefab stands at the UI's origin, the board's centre). clickSound plays for a button pressed, on
@@ -359,6 +369,7 @@ namespace SiggiChessBoard {
             textJoin = ChessUtil.Text(i18n, "button_join");
             textLeave = ChessUtil.Text(i18n, "button_leave");
             textMode = ChessUtil.Text(i18n, "button_mode");
+            textModePuzzle = ChessUtil.Text(i18n, "mode_puzzle");
             textClockCaption = ChessUtil.Text(i18n, "clock_caption");
             textStart = ChessUtil.Text(i18n, "button_start");
             textContinue = ChessUtil.Text(i18n, "button_continue");
@@ -721,6 +732,19 @@ namespace SiggiChessBoard {
             _PressButton(ButtonImHere);
         }
 
+        // The mode popup's choices (step 16.11).
+        public void _SetModeStandard() {
+            _PressButton(ButtonModeStandard);
+        }
+
+        public void _SetModeChess960() {
+            _PressButton(ButtonModeChess960);
+        }
+
+        public void _SetModePuzzle() {
+            _PressButton(ButtonModePuzzle);
+        }
+
         // The PGN box's own buttons (step 11.2b).
         public void _PressImport() {
             PlaySound(clickSound);
@@ -752,6 +776,17 @@ namespace SiggiChessBoard {
         static bool IsStepButton(int action) {
             return action == ButtonStepFirst || action == ButtonStepBack || action == ButtonStepForward
                 || action == ButtonStepLast;
+        }
+
+        static bool IsModeChoice(int action) {
+            return action == ButtonModeStandard || action == ButtonModeChess960 || action == ButtonModePuzzle;
+        }
+
+        // The mode a choice of the mode popup chooses.
+        static int ChoiceMode(int action) {
+            if (action == ButtonModeChess960) return ChessGame.ModeChess960;
+            if (action == ButtonModePuzzle) return ChessGame.ModePuzzle;
+            return ChessGame.ModeStandard;
         }
 
         // The ply a step button for action steps the replay to: the start, one back, one on, or the game's current
@@ -799,8 +834,16 @@ namespace SiggiChessBoard {
             } else if (action == ButtonLeaveWhite || action == ButtonLeaveBlack) {
                 if (_ButtonApplies(action)) result = board.LeaveSeat(color);
             } else if (action == ButtonMode) {
-                result = board.SetMode(board.mode == ChessGame.ModeChess960
-                    ? ChessGame.ModeStandard : ChessGame.ModeChess960);
+                // Local to this player: opens or closes the popup; the board changes only once a mode is chosen.
+                if (_ButtonApplies(ButtonMode)) {
+                    modeOptionsOpen = !modeOptionsOpen;
+                    result = ChessBoard.InputAccepted;
+                }
+            } else if (IsModeChoice(action)) {
+                if (_ButtonApplies(action)) {
+                    modeOptionsOpen = false;
+                    result = board.SetMode(ChoiceMode(action));
+                }
             } else if (action == ButtonClockMore || action == ButtonClockLess) {
                 int nextBase = NextBase(action == ButtonClockMore);
                 if (nextBase != NoStep) {
@@ -918,6 +961,7 @@ namespace SiggiChessBoard {
                 return lifecycle == ChessBoard.LifecycleLobby && board.CanLeaveSeat(color);
             }
             if (action == ButtonMode) return board.CanSetMode();
+            if (IsModeChoice(action)) return _ModeOptionsShown();
             if (action == ButtonClockMore || action == ButtonClockLess || action == ButtonIncrementMore
                 || action == ButtonIncrementLess) {
                 return board.CanSetClock();
@@ -967,6 +1011,8 @@ namespace SiggiChessBoard {
             if (action == ButtonJoinStartWhite || action == ButtonJoinStartBlack) {
                 return board.CanJoin(_ButtonColor(action)) || board.CanStartGame();
             }
+            // Greyed out with both seats taken (or a player in both) and with no puzzle source (CanChoosePuzzle).
+            if (action == ButtonModePuzzle) return board.CanChoosePuzzle();
             return true;
         }
 
@@ -981,8 +1027,9 @@ namespace SiggiChessBoard {
             if (action == ButtonLeaveWhite || action == ButtonLeaveBlack) return textLeave;
             if (action == ButtonMode) {
                 int mode = valid ? board.mode : ChessGame.ModeStandard;
-                return I18n.Format(textMode, new string[] { "mode", _ModeText(texts, mode) });
+                return I18n.Format(textMode, new string[] { "mode", ModeName(texts, mode) });
             }
+            if (IsModeChoice(action)) return ModeName(texts, ChoiceMode(action));
             if (action == ButtonClockMore) return "+";
             if (action == ButtonClockLess) return "-";
             if (action == ButtonIncrementMore) return "++";
@@ -1015,6 +1062,12 @@ namespace SiggiChessBoard {
             return "";
         }
 
+        // A mode's name in the language now: Standard and Chess960 from the game texts, Puzzle the UI's own (puzzles
+        // aren't games, so the status lines of games never name it).
+        string ModeName(string[] texts, int mode) {
+            return mode == ChessGame.ModePuzzle ? textModePuzzle : _ModeText(texts, mode);
+        }
+
         // A time control as players say it: "No clock", "5+3" (minutes plus seconds), or "45s+0" for a base that
         // isn't whole minutes.
         public string _ClockText(int baseSeconds, int incrementSeconds) {
@@ -1037,6 +1090,11 @@ namespace SiggiChessBoard {
         // Mode Setup: while the mode or the clock can be chosen.
         public bool _ModeSetupShown() {
             return Utilities.IsValid(board) && (board.CanSetMode() || board.CanSetClock());
+        }
+
+        // The mode popup: while the local player has opened it and can still choose the mode.
+        public bool _ModeOptionsShown() {
+            return modeOptionsOpen && Utilities.IsValid(board) && board.CanSetMode();
         }
 
         // The Reset button's panel: while the board isn't reset and the local player may reset it.
@@ -1135,7 +1193,10 @@ namespace SiggiChessBoard {
                 if (armedUntil[i] > Time.time && armedUntil[i] < nextButtonCheck) nextButtonCheck = armedUntil[i];
             }
             if (Utilities.IsValid(board)) {
+                // A change that takes the choice of mode away closes the popup, so it doesn't open again by itself.
+                if (modeOptionsOpen && !board.CanSetMode()) modeOptionsOpen = false;
                 SetShown(modeSetupPanels, _ModeSetupShown());
+                SetShown(modeOptionsPanels, _ModeOptionsShown());
                 SetShown(resetPanels, _ResetPanelShown());
                 SetShown(preGamePanels, _PreGameShown());
                 SetShown(inGamePanels, _InGameShown());

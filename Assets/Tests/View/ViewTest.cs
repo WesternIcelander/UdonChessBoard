@@ -713,7 +713,7 @@ public class ViewTest : ChessTest {
         "JoinStartWhite", "JoinStartBlack", "LeaveWhite", "LeaveBlack", "LoadPgn", "LoadHere", "Mode", "ClockMore",
         "ClockLess", "IncrementMore", "IncrementLess", "Reset", "ResignWhite", "ResignBlack", "DrawWhite", "DrawBlack",
         "DeclineDrawWhite", "DeclineDrawBlack", "Replay", "Pgn", "First", "Back", "Forward", "Last", "TakebackWhite",
-        "TakebackBlack", "BackWhite", "BackBlack", "ImHere",
+        "TakebackBlack", "BackWhite", "BackBlack", "ImHere", "ModeStandard", "ModeChess960", "ModePuzzle",
     };
 
     // The eighth frame: every action has its buttons, each with a label; in each state (a reset board, the local
@@ -761,18 +761,34 @@ public class ViewTest : ChessTest {
         Check(!ui._ButtonEnabled(ChessBoardUI.ButtonJoinStartWhite), "lobby, White joined: Start greyed out", "enabled");
         CheckInt(ui._PressButton(ChessBoardUI.ButtonJoinStartWhite), ChessBoard.InputRejected,
             "lobby, White joined: Start refused");
-        if (!board.IsModeForced()) {
-            CheckInt(ui._PressButton(ChessBoardUI.ButtonMode), ChessBoard.InputAccepted, "Mode pressed");
-            CheckInt(board.mode, ChessGame.ModeChess960, "Mode pressed: Chess960");
-            CheckLabel(ChessBoardUI.ButtonMode, ModeLabel("mode_chess960"), "Mode pressed");
-            ui._PressMode();
-            CheckInt(board.mode, ChessGame.ModeStandard, "Mode pressed again: Standard");
-            CheckLabel(ChessBoardUI.ButtonMode, ModeLabel("mode_standard"), "Mode pressed again");
-        }
+        if (!board.IsModeForced()) CheckModePopup();
         if (!board.IsClockForced()) CheckClockButtons();
         ui._PressJoinStartBlack();
         CheckString(board.blackPlayer, localName, "Join Black: seated as Black too");
         CheckButtons("JoinStartWhite JoinStartBlack LeaveWhite LeaveBlack Mode Clock Reset", "lobby, both seats");
+        if (!board.IsModeForced()) {
+            // Both seats taken (16.11): Puzzle shown greyed out, and refused; Chess960 still chosen.
+            ui._PressMode();
+            CheckButtons("JoinStartWhite JoinStartBlack LeaveWhite LeaveBlack Mode ModeStandard ModeChess960 "
+                + "ModePuzzle Clock Reset", "mode popup, both seats");
+            CheckChoiceGreyed(ChessBoardUI.ButtonModePuzzle, true, "mode popup, both seats");
+            CheckChoiceGreyed(ChessBoardUI.ButtonModeChess960, false, "mode popup, both seats");
+            CheckInt(ui._PressButton(ChessBoardUI.ButtonModePuzzle), ChessBoard.InputRejected,
+                "mode popup, both seats: Puzzle refused");
+            CheckInt(board.mode, ChessGame.ModeStandard, "mode popup, both seats: still Standard");
+            CheckPopup(false, "mode popup, both seats: Puzzle pressed");
+            ui._PressMode();
+            CheckInt(ui._PressButton(ChessBoardUI.ButtonModeChess960), ChessBoard.InputAccepted,
+                "mode popup, both seats: Chess960 chosen");
+            CheckInt(board.mode, ChessGame.ModeChess960, "mode popup, both seats: Chess960");
+            CheckPopup(false, "mode popup, both seats: closed by Chess960");
+            CheckInt(ui._PressButton(ChessBoardUI.ButtonModeStandard), ChessBoard.InputRejected,
+                "mode popup, both seats: Standard refused while closed");
+            CheckInt(board.mode, ChessGame.ModeChess960, "mode popup, both seats: still Chess960");
+            ui._PressMode();
+            ui._SetModeStandard();
+            CheckInt(board.mode, ChessGame.ModeStandard, "mode popup, both seats: back to Standard");
+        }
         CheckLabel(ChessBoardUI.ButtonJoinStartBlack, Text("button_start"), "lobby, both seats");
         Check(ui._ButtonEnabled(ChessBoardUI.ButtonJoinStartWhite), "lobby, both seats: Start enabled", "greyed out");
         CheckLeaveEnds();
@@ -782,9 +798,19 @@ public class ViewTest : ChessTest {
         ui._PressJoinStartBlack();
         CheckString(board.blackPlayer, localName, "Join Black again after leaving");
         int baseTime = board.baseTime;
+        // A change that hides the mode setup (Start) closes the popup, and it stays closed after.
+        bool popupOpened = !board.IsModeForced();
+        if (popupOpened) {
+            ui._PressMode();
+            CheckPopup(true, "mode popup open before Start");
+        }
         ui._PressJoinStartWhite();
         CheckInt(board.lifecycle, ChessBoard.LifecycleInGame, "Start: in game");
         CheckInt(board.baseTime, baseTime, "Start: with the clock chosen");
+        if (popupOpened) {
+            CheckPopup(false, "Start: the mode popup closed");
+            Check(!ui.modeOptionsOpen, "Start: the mode popup forgotten", "still open");
+        }
         CheckButtons(OwnGame, "own game");
         CheckPanels("InGame Reset", "own game");
         CheckRefused(ChessBoardUI.ButtonJoinStartWhite, "own game");
@@ -880,6 +906,98 @@ public class ViewTest : ChessTest {
         CheckButtons("JoinStartWhite JoinStartBlack", "cleared after the button checks");
         CheckView("cleared after the button checks");
         SendCustomEventDelayedFrames(nameof(RunGameButtonChecks), 1);
+    }
+
+    // The mode popup (16.11) in the local player's lobby with only White taken: the Mode button opens and closes it,
+    // each choice sets its mode and closes it, Puzzle greyed out with no puzzle source, and the popup closed and kept
+    // closed while the mode is forced. Leaves Standard, the popup closed.
+    void CheckModePopup() {
+        string s = "mode popup";
+        CheckPopup(false, s + ": closed at first");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonModeChess960), ChessBoard.InputRejected,
+            s + ": Chess960 refused while closed");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonMode), ChessBoard.InputAccepted, s + ": Mode pressed");
+        CheckInt(board.mode, ChessGame.ModeStandard, s + ": Mode pressed: the mode unchanged");
+        CheckPopup(true, s + ": Mode pressed: open");
+        CheckButtons("JoinStartWhite JoinStartBlack LeaveWhite Mode ModeStandard ModeChess960 ModePuzzle Clock Reset",
+            s + ": open");
+        CheckLabel(ChessBoardUI.ButtonModeStandard, Text("mode_standard"), s);
+        CheckLabel(ChessBoardUI.ButtonModeChess960, Text("mode_chess960"), s);
+        CheckLabel(ChessBoardUI.ButtonModePuzzle, Text("mode_puzzle"), s);
+        CheckChoiceGreyed(ChessBoardUI.ButtonModePuzzle, false, s + ", one seat");
+        ui._PressMode();
+        CheckPopup(false, s + ": Mode pressed again: closed");
+        CheckInt(board.mode, ChessGame.ModeStandard, s + ": Mode pressed again: the mode unchanged");
+
+        ui._PressMode();
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonModeChess960), ChessBoard.InputAccepted, s + ": Chess960 chosen");
+        CheckInt(board.mode, ChessGame.ModeChess960, s + ": Chess960");
+        CheckPopup(false, s + ": closed by Chess960");
+        CheckLabel(ChessBoardUI.ButtonMode, ModeLabel("mode_chess960"), s + ": Chess960");
+        ui._PressMode();
+        ui._SetModePuzzle();
+        CheckInt(board.mode, ChessGame.ModePuzzle, s + ": Puzzle");
+        CheckPopup(false, s + ": closed by Puzzle");
+        CheckLabel(ChessBoardUI.ButtonMode, ModeLabel("mode_puzzle"), s + ": Puzzle");
+        ui._PressMode();
+        ui._SetModeStandard();
+        CheckInt(board.mode, ChessGame.ModeStandard, s + ": Standard");
+        CheckPopup(false, s + ": closed by Standard");
+        CheckLabel(ChessBoardUI.ButtonMode, ModeLabel("mode_standard"), s + ": Standard");
+
+        // No puzzle source: Puzzle greyed out and refused.
+        ChessArbiter arbiter = board.arbiter;
+        ChessPuzzleSource source = Utilities.IsValid(arbiter) ? arbiter.puzzleSource : null;
+        Check(Utilities.IsValid(source), s + ": the arbiter has a puzzle source", "none");
+        if (Utilities.IsValid(arbiter)) {
+            arbiter.puzzleSource = null;
+            ui._PressMode();
+            CheckChoiceGreyed(ChessBoardUI.ButtonModePuzzle, true, s + ", no puzzle source");
+            CheckInt(ui._PressButton(ChessBoardUI.ButtonModePuzzle), ChessBoard.InputRejected,
+                s + ", no puzzle source: Puzzle refused");
+            CheckInt(board.mode, ChessGame.ModeStandard, s + ", no puzzle source: still Standard");
+            arbiter.puzzleSource = source;
+        }
+
+        // The mode forced: the popup closes and doesn't open; unforced, it stays closed.
+        ui._PressMode();
+        CheckPopup(true, s + ": open before forcing");
+        int savedSettings = board.gameSettings;
+        board.gameSettings |= ChessArbiter.SettingModeForced;
+        CheckPopup(false, s + ": the mode forced: closed");
+        CheckInt(ui._PressButton(ChessBoardUI.ButtonMode), ChessBoard.InputRejected, s + ": the mode forced: Mode refused");
+        CheckPopup(false, s + ": the mode forced: still closed");
+        board.gameSettings = savedSettings;
+        CheckPopup(false, s + ": unforced: still closed");
+    }
+
+    // After a Refresh, the mode popup's panels are shown (open) or hidden, and _ModeOptionsShown agrees.
+    void CheckPopup(bool open, string name) {
+        Redraw();
+        string errors = PanelErrors(ui.modeOptionsPanels, open, "ModeOptions");
+        if (ui._ModeOptionsShown() != open) errors += "_ModeOptionsShown " + ui._ModeOptionsShown() + "; ";
+        Check(errors.Length == 0, name + (open ? ": the popup open" : ": the popup closed"), errors);
+    }
+
+    // Every button for the popup's choice action is shown, and greyed out (not interactable, its label at the
+    // disabled alpha) or not.
+    void CheckChoiceGreyed(int action, bool greyed, string name) {
+        Redraw();
+        string errors = "";
+        int found = 0;
+        for (int i = 0; i < ui.buttons.Length && i < ui.buttonActions.Length; i++) {
+            if (ui.buttonActions[i] != action || !Utilities.IsValid(ui.buttons[i])) continue;
+            found++;
+            if (!ui.buttons[i].activeSelf) errors += "hidden; ";
+            if (ui._ButtonEnabled(action) == greyed) errors += "_ButtonEnabled " + ui._ButtonEnabled(action) + "; ";
+            if (ui._IsButtonInteractable(i) == greyed) errors += "interactable " + ui._IsButtonInteractable(i) + "; ";
+            if (i < ui.buttonLabels.Length && Utilities.IsValid(ui.buttonLabels[i])
+                && (ui.buttonLabels[i].color.a < 1) != greyed) {
+                errors += "label alpha " + ui.buttonLabels[i].color.a + "; ";
+            }
+        }
+        if (found == 0) errors += "no button; ";
+        Check(errors.Length == 0, name + ": " + buttonNames[action] + (greyed ? " greyed out" : " pressable"), errors);
     }
 
     // The clock's four buttons in the lobby: each steps from where the board is, a time between two steps goes to the
